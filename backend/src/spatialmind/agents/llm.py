@@ -28,7 +28,7 @@ class LLMProvider(Protocol):
 class GeminiProvider:
     name = "gemini"
 
-    def __init__(self, api_key: str, model: str = "gemini-2.5-flash", client: Any = None) -> None:
+    def __init__(self, api_key: str, model: str = "gemini-3.5-flash-lite", client: Any = None) -> None:
         self._api_key = api_key
         self.model = model
         self._client = client
@@ -43,14 +43,15 @@ class GeminiProvider:
     def generate_json(self, system: str, prompt: str) -> str:
         from google.genai import types
 
+        config = types.GenerateContentConfig(
+            system_instruction=system,
+            response_mime_type="application/json",
+            temperature=0.1,
+        )
         response = self._get_client().models.generate_content(
             model=self.model,
             contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system,
-                response_mime_type="application/json",
-                temperature=0.1,
-            ),
+            config=config,
         )
         return str(response.text)
 
