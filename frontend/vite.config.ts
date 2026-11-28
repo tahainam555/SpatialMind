@@ -4,6 +4,10 @@ import { defineConfig } from 'vite'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
+  build: {
+    // three.js (~560 kB) lives in its own lazily-loaded Viewer3D chunk; the initial bundle is ~250 kB.
+    chunkSizeWarningLimit: 600,
+  },
   server: {
     proxy: {
       '/api': {

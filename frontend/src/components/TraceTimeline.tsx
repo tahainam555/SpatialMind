@@ -15,6 +15,8 @@ const STAGE_LABELS: Record<string, { label: string; icon: string; color: string 
   construct: { label: 'Agent 3: Construction', icon: '🏗️', color: '#a855f7' },
   verify: { label: 'Agent 4: Verification', icon: '🛡️', color: '#10b981' },
   replan: { label: 'Loop: Memory Re-plan', icon: '🔄', color: '#f97316' },
+  semantic_verify: { label: 'Agent 4: Semantic (VLM) Check', icon: '👁️', color: '#2dd4bf' },
+  render: { label: 'Agent 3: Blender Build & Render', icon: '🎬', color: '#c084fc' },
   done: { label: 'Final Validated Scene', icon: '✨', color: '#22c55e' },
 };
 

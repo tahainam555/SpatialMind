@@ -16,6 +16,11 @@ htmlcov/
 .env.*
 !.env.example
 
+# Generated output (Blender renders, evaluation reports, local 3D-FUTURE manifests)
+renders/
+evaluation-report.*
+assets/manifest*.json
+
 # Node
 node_modules/
 dist/
