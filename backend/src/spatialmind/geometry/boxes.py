@@ -82,6 +82,29 @@ def front_zone(obj: PlacedObject, clearance: float) -> Box:
     return Box(box.min_x, box.min_y - clearance, box.max_x, box.min_y)
 
 
+def vertical_overlap(a: PlacedObject, b: PlacedObject) -> bool:
+    """True if the height ranges of two objects intersect (touching does not count)."""
+    return min(a.top, b.top) - max(a.elevation, b.elevation) > EPS
+
+
+def contains(outer: Box, inner: Box, tol: float = EPS) -> bool:
+    return (
+        inner.min_x >= outer.min_x - tol
+        and inner.min_y >= outer.min_y - tol
+        and inner.max_x <= outer.max_x + tol
+        and inner.max_y <= outer.max_y + tol
+    )
+
+
+# Unit normal pointing from each wall into the room (the "front" of an opening on that wall).
+INWARD_NORMAL: dict[Wall, tuple[int, int]] = {
+    Wall.NORTH: (0, -1),
+    Wall.SOUTH: (0, 1),
+    Wall.EAST: (-1, 0),
+    Wall.WEST: (1, 0),
+}
+
+
 def room_box(room: Room) -> Box:
     return Box(0.0, 0.0, room.width, room.depth)
 
