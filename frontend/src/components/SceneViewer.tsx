@@ -1,56 +1,67 @@
 import React, { useState } from 'react';
-import type { PlacedObject, Room, Violation } from '../types';
+import { styleFor } from '../colors';
+import type { Opening, PlacedObject, Room, Violation } from '../types';
 
 interface SceneViewerProps {
   room: Room;
   objects: PlacedObject[];
   violations?: Violation[];
+  /** Required front clearance per object id (metres), from the scene payload. */
+  clearances?: Record<string, number>;
 }
 
-const CATEGORY_COLORS: Record<string, { fill: string; stroke: string; label: string }> = {
-  bed: { fill: 'rgba(99, 102, 241, 0.25)', stroke: '#818cf8', label: '🛏️ Bed' },
-  nightstand: { fill: 'rgba(168, 85, 247, 0.25)', stroke: '#c084fc', label: '🪵 Nightstand' },
-  desk: { fill: 'rgba(16, 185, 129, 0.25)', stroke: '#34d399', label: '🖥️ Desk' },
-  chair: { fill: 'rgba(245, 158, 11, 0.25)', stroke: '#fbbf24', label: '🪑 Chair' },
-  wardrobe: { fill: 'rgba(139, 92, 246, 0.25)', stroke: '#a78bfa', label: '🚪 Wardrobe' },
-  dresser: { fill: 'rgba(236, 72, 153, 0.25)', stroke: '#f472b6', label: '🗄️ Dresser' },
-  bookshelf: { fill: 'rgba(20, 184, 166, 0.25)', stroke: '#2dd4bf', label: '📚 Bookshelf' },
-  sofa: { fill: 'rgba(56, 189, 248, 0.25)', stroke: '#38bdf8', label: '🛋️ Sofa' },
-  armchair: { fill: 'rgba(14, 165, 233, 0.25)', stroke: '#0284c7', label: '🪑 Armchair' },
-  coffee_table: { fill: 'rgba(217, 119, 6, 0.25)', stroke: '#f59e0b', label: '☕ Coffee Table' },
-  tv_stand: { fill: 'rgba(244, 63, 94, 0.25)', stroke: '#fb7185', label: '📺 TV Stand' },
-  filing_cabinet: { fill: 'rgba(100, 116, 139, 0.25)', stroke: '#94a3b8', label: '📁 Filing Cab' },
-};
+const SVG_W = 600;
+const SVG_H = 520;
+const PADDING = 50;
 
-export const SceneViewer: React.FC<SceneViewerProps> = ({ room, objects, violations = [] }) => {
+export const SceneViewer: React.FC<SceneViewerProps> = ({
+  room,
+  objects,
+  violations = [],
+  clearances = {},
+}) => {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [showClearance, setShowClearance] = useState<boolean>(true);
 
-  // SVG coordinate transformation:
-  // Math coordinates: (0,0) is South-West corner; x grows East (right), y grows North (up).
-  // SVG coordinates: (0,0) is Top-Left; x grows right, y grows DOWN.
-  // We flip y: svg_y = (room.depth - y) * scale.
-  const padding = 50;
-  const targetSvgWidth = 600;
-  const targetSvgHeight = 520;
-
-  const scaleX = (targetSvgWidth - padding * 2) / room.width;
-  const scaleY = (targetSvgHeight - padding * 2) / room.depth;
-  const scale = Math.min(scaleX, scaleY);
-
+  // Plan coordinates: (0,0) is the south-west corner, x grows east, y grows north.
+  // SVG coordinates: (0,0) is top-left and y grows down, so y is flipped.
+  const scale = Math.min((SVG_W - PADDING * 2) / room.width, (SVG_H - PADDING * 2) / room.depth);
   const roomSvgW = room.width * scale;
   const roomSvgH = room.depth * scale;
-  const offsetX = (targetSvgWidth - roomSvgW) / 2;
-  const offsetY = (targetSvgHeight - roomSvgH) / 2;
-
+  const offsetX = (SVG_W - roomSvgW) / 2;
+  const offsetY = (SVG_H - roomSvgH) / 2;
   const toSvgX = (x: number) => offsetX + x * scale;
   const toSvgY = (y: number) => offsetY + (room.depth - y) * scale;
 
-  // Set of violating object IDs
-  const violatingIds = new Set<string>();
-  violations.forEach((v) => {
-    v.objects.forEach((id) => violatingIds.add(id));
-  });
+  const violatingIds = new Set<string>(violations.flatMap((v) => v.objects));
+
+  // Wall segment endpoints in SVG space plus the inward unit normal (also in SVG space).
+  const openingGeometry = (op: Opening) => {
+    const lo = op.offset - op.width / 2;
+    const hi = op.offset + op.width / 2;
+    switch (op.wall) {
+      case 'north':
+        return { p1: [toSvgX(lo), offsetY], p2: [toSvgX(hi), offsetY], n: [0, 1] };
+      case 'south':
+        return {
+          p1: [toSvgX(lo), offsetY + roomSvgH],
+          p2: [toSvgX(hi), offsetY + roomSvgH],
+          n: [0, -1],
+        };
+      case 'east':
+        return {
+          p1: [offsetX + roomSvgW, toSvgY(lo)],
+          p2: [offsetX + roomSvgW, toSvgY(hi)],
+          n: [-1, 0],
+        };
+      default:
+        return { p1: [offsetX, toSvgY(lo)], p2: [offsetX, toSvgY(hi)], n: [1, 0] };
+    }
+  };
+
+  // Floor objects first, items resting on furniture (lamps) on top.
+  const ordered = [...objects].sort((a, b) => (a.elevation ?? 0) - (b.elevation ?? 0));
+  const hovered = objects.find((o) => o.id === hoveredId);
 
   return (
     <div className="scene-viewer-card">
@@ -75,13 +86,8 @@ export const SceneViewer: React.FC<SceneViewerProps> = ({ room, objects, violati
       </div>
 
       <div className="canvas-wrapper">
-        <svg
-          viewBox={`0 0 ${targetSvgWidth} ${targetSvgHeight}`}
-          className="room-svg"
-          preserveAspectRatio="xMidYMid meet"
-        >
+        <svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} className="room-svg" preserveAspectRatio="xMidYMid meet">
           <defs>
-            {/* Grid background */}
             <pattern id="grid-pattern" width={scale * 0.5} height={scale * 0.5} patternUnits="userSpaceOnUse">
               <path
                 d={`M ${scale * 0.5} 0 L 0 0 0 ${scale * 0.5}`}
@@ -90,7 +96,6 @@ export const SceneViewer: React.FC<SceneViewerProps> = ({ room, objects, violati
                 strokeWidth="1"
               />
             </pattern>
-            {/* 1m Major Grid pattern */}
             <pattern id="major-grid" width={scale} height={scale} patternUnits="userSpaceOnUse">
               <path
                 d={`M ${scale} 0 L 0 0 0 ${scale}`}
@@ -99,7 +104,6 @@ export const SceneViewer: React.FC<SceneViewerProps> = ({ room, objects, violati
                 strokeWidth="1.2"
               />
             </pattern>
-            {/* Front facing arrow marker */}
             <marker
               id="arrow-front"
               viewBox="0 0 10 10"
@@ -113,42 +117,20 @@ export const SceneViewer: React.FC<SceneViewerProps> = ({ room, objects, violati
             </marker>
           </defs>
 
-          {/* Canvas background */}
-          <rect width={targetSvgWidth} height={targetSvgHeight} fill="#0d1117" />
+          <rect width={SVG_W} height={SVG_H} fill="#0d1117" />
 
-          {/* Room Interior */}
           <g>
-            <rect
-              x={offsetX}
-              y={offsetY}
-              width={roomSvgW}
-              height={roomSvgH}
-              fill="#161b22"
-              stroke="#30363d"
-              strokeWidth="2"
-            />
-            <rect
-              x={offsetX}
-              y={offsetY}
-              width={roomSvgW}
-              height={roomSvgH}
-              fill="url(#grid-pattern)"
-            />
-            <rect
-              x={offsetX}
-              y={offsetY}
-              width={roomSvgW}
-              height={roomSvgH}
-              fill="url(#major-grid)"
-            />
+            <rect x={offsetX} y={offsetY} width={roomSvgW} height={roomSvgH} fill="#161b22" stroke="#30363d" strokeWidth="2" />
+            <rect x={offsetX} y={offsetY} width={roomSvgW} height={roomSvgH} fill="url(#grid-pattern)" />
+            <rect x={offsetX} y={offsetY} width={roomSvgW} height={roomSvgH} fill="url(#major-grid)" />
           </g>
 
-          {/* Wall Cardinal Labels */}
+          {/* Cardinal labels */}
           <text x={offsetX + roomSvgW / 2} y={offsetY - 12} className="cardinal-label" textAnchor="middle">
-            NORTH (Window Wall)
+            NORTH
           </text>
           <text x={offsetX + roomSvgW / 2} y={offsetY + roomSvgH + 24} className="cardinal-label" textAnchor="middle">
-            SOUTH (Entrance)
+            SOUTH
           </text>
           <text
             x={offsetX - 14}
@@ -169,108 +151,75 @@ export const SceneViewer: React.FC<SceneViewerProps> = ({ room, objects, violati
             EAST
           </text>
 
-          {/* Openings (Doors & Windows) */}
+          {/* Doors and windows */}
           {room.openings.map((op, idx) => {
-            const halfW = op.width / 2;
-            let x1 = 0, y1 = 0, x2 = 0, y2 = 0;
-            let swingPath = '';
-
-            if (op.wall === 'north') {
-              x1 = toSvgX(op.offset - halfW);
-              x2 = toSvgX(op.offset + halfW);
-              y1 = y2 = offsetY;
-              if (op.kind === 'door') {
-                const reach = op.width * scale;
-                swingPath = `M ${x1} ${y1} A ${reach} ${reach} 0 0 0 ${x1} ${y1 + reach}`;
-              }
-            } else if (op.wall === 'south') {
-              x1 = toSvgX(op.offset - halfW);
-              x2 = toSvgX(op.offset + halfW);
-              y1 = y2 = offsetY + roomSvgH;
-              if (op.kind === 'door') {
-                const reach = op.width * scale;
-                swingPath = `M ${x1} ${y1} A ${reach} ${reach} 0 0 1 ${x1} ${y1 - reach}`;
-              }
-            } else if (op.wall === 'east') {
-              x1 = x2 = offsetX + roomSvgW;
-              y1 = toSvgY(op.offset - halfW);
-              y2 = toSvgY(op.offset + halfW);
-            } else if (op.wall === 'west') {
-              x1 = x2 = offsetX;
-              y1 = toSvgY(op.offset - halfW);
-              y2 = toSvgY(op.offset + halfW);
-            }
-
+            const { p1, p2, n } = openingGeometry(op);
             const isWindow = op.kind === 'window';
-
+            const color = isWindow ? '#38bdf8' : '#f59e0b';
+            const reach = op.width * scale;
+            // Door: hinge at p1, leaf swings into the room; the verifier keeps the
+            // square (opening width x reach) in front of the door free.
+            const leaf = [p1[0] + n[0] * reach, p1[1] + n[1] * reach];
+            const ax = p2[0] - p1[0];
+            const ay = p2[1] - p1[1];
+            const sweep = ax * (leaf[1] - p1[1]) - ay * (leaf[0] - p1[0]) > 0 ? 1 : 0;
+            const zoneX = Math.min(p1[0], p2[0], leaf[0], p2[0] + n[0] * reach);
+            const zoneY = Math.min(p1[1], p2[1], leaf[1], p2[1] + n[1] * reach);
+            const zoneW = Math.abs(ax) + Math.abs(n[0]) * reach;
+            const zoneH = Math.abs(ay) + Math.abs(n[1]) * reach;
+            const labelX = (p1[0] + p2[0]) / 2 - n[0] * 14;
+            const labelY = (p1[1] + p2[1]) / 2 - n[1] * 10 + (n[1] === 0 ? 0 : 4);
             return (
               <g key={`opening-${idx}`}>
-                {/* Door swing arc if door */}
-                {swingPath && (
-                  <path
-                    d={swingPath}
-                    fill="none"
-                    stroke="rgba(245, 158, 11, 0.4)"
-                    strokeWidth="1.5"
-                    strokeDasharray="4 3"
-                  />
+                {!isWindow && (
+                  <>
+                    <rect x={zoneX} y={zoneY} width={zoneW} height={zoneH} fill="rgba(245, 158, 11, 0.06)" />
+                    <line x1={p1[0]} y1={p1[1]} x2={leaf[0]} y2={leaf[1]} stroke="rgba(245, 158, 11, 0.6)" strokeWidth="1.5" />
+                    <path
+                      d={`M ${p2[0]} ${p2[1]} A ${reach} ${reach} 0 0 ${sweep} ${leaf[0]} ${leaf[1]}`}
+                      fill="none"
+                      stroke="rgba(245, 158, 11, 0.45)"
+                      strokeWidth="1.5"
+                      strokeDasharray="4 3"
+                    />
+                  </>
                 )}
-                {/* Wall cut opening indicator */}
-                <line
-                  x1={x1}
-                  y1={y1}
-                  x2={x2}
-                  y2={y2}
-                  stroke={isWindow ? '#38bdf8' : '#f59e0b'}
-                  strokeWidth="6"
-                  strokeLinecap="round"
-                />
-                <text
-                  x={(x1 + x2) / 2}
-                  y={(y1 + y2) / 2 + (op.wall === 'north' ? -8 : 16)}
-                  className="opening-tag"
-                  textAnchor="middle"
-                  fill={isWindow ? '#38bdf8' : '#f59e0b'}
-                >
-                  {isWindow ? `🪟 Window (${op.width.toFixed(1)}m)` : `🚪 Door (${op.width.toFixed(1)}m)`}
+                <line x1={p1[0]} y1={p1[1]} x2={p2[0]} y2={p2[1]} stroke={color} strokeWidth="6" strokeLinecap="round" />
+                <text x={labelX} y={labelY} className="opening-tag" textAnchor="middle" fill={color}>
+                  {isWindow ? `Window ${op.width.toFixed(1)}m` : `Door ${op.width.toFixed(1)}m`}
                 </text>
               </g>
             );
           })}
 
-          {/* Placed Objects */}
-          {objects.map((obj) => {
+          {/* Furniture */}
+          {ordered.map((obj) => {
             const isHovered = hoveredId === obj.id;
             const isViolating = violatingIds.has(obj.id);
-            const styleInfo = CATEGORY_COLORS[obj.category] || {
-              fill: 'rgba(148, 163, 184, 0.25)',
-              stroke: '#94a3b8',
-              label: obj.category,
-            };
+            const isSupported = Boolean(obj.supported_by);
+            const styleInfo = styleFor(obj.category);
 
-            // Calculate unrotated footprint dimensions
-            // Rotation is in degrees CCW: 0: width on x, depth on y.
-            // 90: width on y, depth on x.
-            const isRotatedQuarter = obj.rotation === 90 || obj.rotation === 270;
-            const effectiveW = (isRotatedQuarter ? obj.depth : obj.width) * scale;
-            const effectiveH = (isRotatedQuarter ? obj.width : obj.depth) * scale;
-
+            const quarter = obj.rotation === 90 || obj.rotation === 270;
+            const effW = (quarter ? obj.depth : obj.width) * scale;
+            const effH = (quarter ? obj.width : obj.depth) * scale;
             const cx = toSvgX(obj.x);
             const cy = toSvgY(obj.y);
-            const topLeftX = cx - effectiveW / 2;
-            const topLeftY = cy - effectiveH / 2;
+            const left = cx - effW / 2;
+            const top = cy - effH / 2;
 
-            // Front direction arrow vector:
-            // rotation 0: front is South (-y math, +y SVG)
-            // rotation 90: front is East (+x math, +x SVG)
-            // rotation 180: front is North (+y math, -y SVG)
-            // rotation 270: front is West (-x math, -x SVG)
-            let arrowDx = 0;
-            let arrowDy = 0;
-            if (obj.rotation === 0) arrowDy = effectiveH / 2 + 14;
-            else if (obj.rotation === 90) arrowDx = effectiveW / 2 + 14;
-            else if (obj.rotation === 180) arrowDy = -(effectiveH / 2 + 14);
-            else if (obj.rotation === 270) arrowDx = -(effectiveW / 2 + 14);
+            // Front direction: rot 0 -> south, 90 -> east, 180 -> north, 270 -> west.
+            const front: Record<number, [number, number]> = { 0: [0, 1], 90: [1, 0], 180: [0, -1], 270: [-1, 0] };
+            const [fx, fy] = front[obj.rotation] ?? [0, 1];
+            const arrowLen = (fx !== 0 ? effW : effH) / 2 + 14;
+
+            const clearance = (clearances[obj.id] ?? 0) * scale;
+            let zone: { x: number; y: number; w: number; h: number } | null = null;
+            if (clearance > 0) {
+              if (fx === 1) zone = { x: left + effW, y: top, w: clearance, h: effH };
+              else if (fx === -1) zone = { x: left - clearance, y: top, w: clearance, h: effH };
+              else if (fy === 1) zone = { x: left, y: top + effH, w: effW, h: clearance };
+              else zone = { x: left, y: top - clearance, w: effW, h: clearance };
+            }
 
             return (
               <g
@@ -280,25 +229,12 @@ export const SceneViewer: React.FC<SceneViewerProps> = ({ room, objects, violati
                 className="furniture-group"
                 style={{ cursor: 'pointer' }}
               >
-                {/* Front clearance preview on hover or toggle */}
-                {showClearance && isHovered && (
+                {showClearance && isHovered && zone && (
                   <rect
-                    x={
-                      obj.rotation === 90
-                        ? cx + effectiveW / 2
-                        : obj.rotation === 270
-                        ? cx - effectiveW / 2 - 0.6 * scale
-                        : topLeftX
-                    }
-                    y={
-                      obj.rotation === 0
-                        ? cy + effectiveH / 2
-                        : obj.rotation === 180
-                        ? cy - effectiveH / 2 - 0.6 * scale
-                        : topLeftY
-                    }
-                    width={isRotatedQuarter ? 0.6 * scale : effectiveW}
-                    height={isRotatedQuarter ? effectiveH : 0.6 * scale}
+                    x={zone.x}
+                    y={zone.y}
+                    width={zone.w}
+                    height={zone.h}
                     fill="rgba(56, 189, 248, 0.12)"
                     stroke="rgba(56, 189, 248, 0.4)"
                     strokeDasharray="3 3"
@@ -306,51 +242,43 @@ export const SceneViewer: React.FC<SceneViewerProps> = ({ room, objects, violati
                   />
                 )}
 
-                {/* Furniture Box */}
                 <rect
-                  x={topLeftX}
-                  y={topLeftY}
-                  width={effectiveW}
-                  height={effectiveH}
+                  x={left}
+                  y={top}
+                  width={effW}
+                  height={effH}
                   fill={isViolating ? 'rgba(239, 68, 68, 0.35)' : styleInfo.fill}
                   stroke={isViolating ? '#ef4444' : isHovered ? '#60a5fa' : styleInfo.stroke}
                   strokeWidth={isViolating || isHovered ? 2.5 : 1.5}
-                  rx="4"
+                  strokeDasharray={isSupported ? '3 2' : undefined}
+                  rx={isSupported ? effW / 2 : 4}
                   className="furniture-box"
                 />
 
-                {/* Front Direction Indicator */}
-                <line
-                  x1={cx}
-                  y1={cy}
-                  x2={cx + arrowDx * 0.75}
-                  y2={cy + arrowDy * 0.75}
-                  stroke={isViolating ? '#ef4444' : '#38bdf8'}
-                  strokeWidth="2"
-                  markerEnd="url(#arrow-front)"
-                />
+                {!isSupported && (
+                  <line
+                    x1={cx}
+                    y1={cy}
+                    x2={cx + fx * arrowLen * 0.75}
+                    y2={cy + fy * arrowLen * 0.75}
+                    stroke={isViolating ? '#ef4444' : '#38bdf8'}
+                    strokeWidth="2"
+                    markerEnd="url(#arrow-front)"
+                  />
+                )}
 
-                {/* Label inside box */}
-                <text
-                  x={cx}
-                  y={cy}
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  className="furniture-label"
-                  fill="#f1f5f9"
-                >
-                  {obj.category.replace('_', ' ')}
-                </text>
+                {isSupported ? (
+                  <text x={cx} y={cy} textAnchor="middle" dominantBaseline="central" className="furniture-sublabel" fill="#fef9c3">
+                    lamp
+                  </text>
+                ) : (
+                  <text x={cx} y={cy} textAnchor="middle" dominantBaseline="central" className="furniture-label" fill="#f1f5f9">
+                    {obj.category.replace('_', ' ')}
+                  </text>
+                )}
 
-                {/* Sub-label with dimensions */}
-                {effectiveH > 35 && (
-                  <text
-                    x={cx}
-                    y={cy + 13}
-                    textAnchor="middle"
-                    className="furniture-sublabel"
-                    fill="rgba(255, 255, 255, 0.55)"
-                  >
+                {!isSupported && effH > 35 && (
+                  <text x={cx} y={cy + 13} textAnchor="middle" className="furniture-sublabel" fill="rgba(255, 255, 255, 0.55)">
                     {obj.width.toFixed(1)}×{obj.depth.toFixed(1)}m
                   </text>
                 )}
@@ -358,8 +286,8 @@ export const SceneViewer: React.FC<SceneViewerProps> = ({ room, objects, violati
             );
           })}
 
-          {/* Scale Legend */}
-          <g transform={`translate(${targetSvgWidth - 110}, ${targetSvgHeight - 24})`}>
+          {/* Scale legend */}
+          <g transform={`translate(${SVG_W - 110}, ${SVG_H - 24})`}>
             <line x1="0" y1="0" x2={scale} y2="0" stroke="#94a3b8" strokeWidth="2.5" />
             <line x1="0" y1="-4" x2="0" y2="4" stroke="#94a3b8" strokeWidth="1.5" />
             <line x1={scale} y1="-4" x2={scale} y2="4" stroke="#94a3b8" strokeWidth="1.5" />
@@ -370,19 +298,26 @@ export const SceneViewer: React.FC<SceneViewerProps> = ({ room, objects, violati
         </svg>
       </div>
 
-      {/* Selected Object Detail Strip */}
-      {hoveredId && (() => {
-        const obj = objects.find((o) => o.id === hoveredId);
-        if (!obj) return null;
-        return (
-          <div className="hover-inspector">
-            <span className="inspector-id">📦 {obj.id}</span>
-            <span className="inspector-badge">Pos: ({obj.x.toFixed(2)}m, {obj.y.toFixed(2)}m)</span>
-            <span className="inspector-badge">Dim: {obj.width}m W × {obj.depth}m D × {obj.height}m H</span>
-            <span className="inspector-badge">Rot: {obj.rotation}° CCW</span>
-          </div>
-        );
-      })()}
+      {hovered && (
+        <div className="hover-inspector">
+          <span className="inspector-id">📦 {hovered.id}</span>
+          <span className="inspector-badge">
+            Pos: ({hovered.x.toFixed(2)}m, {hovered.y.toFixed(2)}m)
+          </span>
+          <span className="inspector-badge">
+            Dim: {hovered.width}m W × {hovered.depth}m D × {hovered.height}m H
+          </span>
+          <span className="inspector-badge">Rot: {hovered.rotation}° CCW</span>
+          {hovered.supported_by && (
+            <span className="inspector-badge">
+              On: {hovered.supported_by} (z = {hovered.elevation.toFixed(2)}m)
+            </span>
+          )}
+          {(clearances[hovered.id] ?? 0) > 0 && (
+            <span className="inspector-badge">Clearance: {clearances[hovered.id].toFixed(1)}m</span>
+          )}
+        </div>
+      )}
     </div>
   );
 };

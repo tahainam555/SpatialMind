@@ -32,6 +32,23 @@ class ConstraintType(str, Enum):
     AWAY_FROM = "AWAY_FROM"
     AGAINST_WALL = "AGAINST_WALL"
     CLEARANCE = "CLEARANCE"
+    BESIDE = "BESIDE"  # side by side with the target (e.g. nightstand beside the bed)
+    OPPOSITE = "OPPOSITE"  # across from the target, the two fronts facing each other
+    FACING = "FACING"  # subject's front points at the target (e.g. sofa facing the tv)
+    ON = "ON"  # subject rests on top of the target (e.g. lamp on the nightstand)
+
+
+# Relations between a subject and a target (all of them require ``target``).
+RELATION_TYPES = frozenset(
+    {
+        ConstraintType.NEAR,
+        ConstraintType.AWAY_FROM,
+        ConstraintType.BESIDE,
+        ConstraintType.OPPOSITE,
+        ConstraintType.FACING,
+        ConstraintType.ON,
+    }
+)
 
 
 class Opening(BaseModel):
@@ -122,14 +139,14 @@ class Constraint(BaseModel):
 
     @model_validator(mode="after")
     def _required_fields(self) -> Constraint:
-        if self.type in (ConstraintType.NEAR, ConstraintType.AWAY_FROM) and not self.target:
+        if self.type in RELATION_TYPES and not self.target:
             raise ValueError(f"{self.type.value} requires a target")
         if self.type == ConstraintType.CLEARANCE and self.distance is None:
             raise ValueError("CLEARANCE requires a distance")
         return self
 
     def describe(self) -> str:
-        if self.type in (ConstraintType.NEAR, ConstraintType.AWAY_FROM):
+        if self.type in RELATION_TYPES:
             return f"{self.type.value}({self.subject}, {self.target})"
         if self.type == ConstraintType.AGAINST_WALL:
             wall = f", {self.wall.value}" if self.wall else ""
@@ -158,7 +175,9 @@ class SceneSpec(BaseModel):
 
 class PlacedObject(BaseModel):
     """An object with a concrete pose. (x, y) is the footprint centre in metres and
-    ``rotation`` is degrees counter-clockwise (0, 90, 180 or 270)."""
+    ``rotation`` is degrees counter-clockwise (0, 90, 180 or 270). ``elevation`` is the height
+    of the object's base above the floor; it is non-zero only for objects resting on another
+    object (``supported_by``)."""
 
     id: str
     category: str
@@ -168,6 +187,12 @@ class PlacedObject(BaseModel):
     x: float
     y: float
     rotation: int = 0
+    elevation: float = Field(default=0.0, ge=0.0)
+    supported_by: str | None = None
+
+    @property
+    def top(self) -> float:
+        return self.elevation + self.height
 
     @field_validator("rotation")
     @classmethod
