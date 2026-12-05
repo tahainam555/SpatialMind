@@ -80,7 +80,8 @@ def test_construct_scene_payload_is_blender_ready() -> None:
     scene = construct_scene(memory)
     assert scene["format"] == "spatialmind.scene/v1"
     obj = scene["objects"][0]
-    assert obj["asset"] == "placeholder/bed"
+    assert obj["asset"] == "procedural/bed" and obj["asset_source"] == "procedural"
+    assert obj["scale"] == [1.0, 1.0, 1.0]
     assert len(obj["location"]) == 3 and obj["location"][2] == 0.0
     assert obj["dimensions"] == [1.6, 2.0, 0.6]
     assert scene["room"]["openings"]

@@ -13,8 +13,14 @@ class Settings(BaseSettings):
 
     llm_provider: Literal["mock", "gemini"] = "mock"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     static_dir: str = ""
+    # Agent 3: optional asset manifest (built from 3D-FUTURE by scripts/index_3dfuture.py).
+    asset_manifest: str = ""
+    # Agent 3: path to the Blender executable; empty disables 3D construction/rendering.
+    blender_path: str = ""
+    blender_timeout_s: int = 300
+    render_dir: str = "renders"
 
 
 @lru_cache

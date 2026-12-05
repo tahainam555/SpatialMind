@@ -16,6 +16,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Read package version
+        id: version
+        run: echo "version=$(grep -m1 '^version' backend/pyproject.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -33,7 +37,7 @@ jobs:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=raw,value=latest
-            type=raw,value=v0.1.0-mid-eval
+            type=raw,value=v${{ steps.version.outputs.version }}
             type=sha
 
       - name: Build and push Docker image
@@ -57,21 +61,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/heads/main')
         with:
-          tag_name: v0.1.0-mid-eval
-          name: "SpatialMind v0.1.0 — Mid-Supervisory Evaluation Release"
+          tag_name: v${{ steps.version.outputs.version }}
+          name: "SpatialMind v${{ steps.version.outputs.version }}"
+          generate_release_notes: true
           body: |
-            ## SpatialMind — FYP-1 Mid-Supervisory Milestone Release
-            
-            This release delivers the functional core module of SpatialMind with an end-to-end live interface and automated CI/CD pipeline.
-            
-            ### Core Features Delivered:
-            - **Agent 1 (Scene Understanding):** Natural language parsing with structured output validation (both Mock provider and Gemini provider ready).
-            - **Agent 2 (Spatial Planning & Persistent Spatial Memory):** Multi-start deterministic constraint solver and rejected-pose tracking.
-            - **Agent 3 (Scene Construction Contract):** Standalone `spatialmind.scene/v1` payload ready for Blender automation.
-            - **Agent 4 (Verification & Refinement):** Geometric collision, room boundary, door swing, and clearance verification.
-            - **Deterministic Workflow Controller:** Full loop (*Understand → Plan → Construct → Verify → Re-plan → Done*).
-            - **Interactive 2D Visualizer UI:** Real-time top-down SVG rendering with cardinal wall orientation, door swing zones, and clearance feedback.
-            - **Evaluation Fault Injection Mode:** Allows live demonstration of automatic error detection and self-repair.
-            - **Automated CI/CD:** 62 automated unit tests across Python 3.10/3.11/3.12, strict typing with mypy, ruff linting, frontend build, and multi-stage Docker deployment to GHCR.
+            ## SpatialMind v${{ steps.version.outputs.version }}
+
+            Docker image: `ghcr.io/${{ github.repository }}:v${{ steps.version.outputs.version }}`
+
+            See `docs/ITERATION_2.md` for the iteration scope and the CI run's
+            **evaluation-report** artifact for the proposal §9 metrics.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

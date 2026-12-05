@@ -1,18 +1,59 @@
-import React from 'react';
-import type { VerificationReport } from '../types';
+import React, { useState } from 'react';
+import type { SemanticReport, VerificationReport } from '../types';
 
 interface VerificationPanelProps {
   initialReport: VerificationReport;
   finalReport: VerificationReport;
   refined: boolean;
   iterations: number;
+  semantic?: SemanticReport | null;
 }
+
+const SemanticSection: React.FC<{ report: SemanticReport }> = ({ report }) => {
+  const [showImage, setShowImage] = useState(false);
+  const oracle = report.verifier === 'geometric-oracle';
+  return (
+    <div className="constraints-section semantic-section">
+      <h5 className="sub-heading">
+        Semantic Verification (VLM){' '}
+        <span className={`pill ${oracle ? 'pill-time' : 'pill-refined'}`}>{report.verifier}</span>
+      </h5>
+      <p className="payload-note">
+        {report.message}
+        {report.status === 'ok' && !oracle && ` · agreement with geometry ${Math.round(report.agreement * 100)}%`}
+      </p>
+      {report.results.length > 0 && (
+        <div className="constraint-list">
+          {report.results.map((r, i) => (
+            <div key={`sr-${i}`} className={`constraint-item ${r.satisfied ? 'c-pass' : 'c-fail'}`}>
+              <span className="c-status">{r.satisfied ? '✓' : '✗'}</span>
+              <span className="c-code">{r.constraint}</span>
+              <span className="c-detail">
+                {oracle ? r.statement : `${r.reason} (conf ${r.confidence.toFixed(2)})`}
+                {!r.agrees && <strong className="disagree-tag"> ≠ geometry</strong>}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {report.image_png_b64 && (
+        <button type="button" className="reset-btn" onClick={() => setShowImage((v) => !v)}>
+          {showImage ? 'Hide' : 'Show'} the rendered plan the verifier sees
+        </button>
+      )}
+      {showImage && report.image_png_b64 && (
+        <img className="semantic-image" src={`data:image/png;base64,${report.image_png_b64}`} alt="Rendered plan sent to the VLM" />
+      )}
+    </div>
+  );
+};
 
 export const VerificationPanel: React.FC<VerificationPanelProps> = ({
   initialReport,
   finalReport,
   refined,
   iterations,
+  semantic,
 }) => {
   const scorePercent = Math.round(finalReport.score * 100);
   const m = finalReport.metrics;
@@ -66,6 +107,12 @@ export const VerificationPanel: React.FC<VerificationPanelProps> = ({
           <span className="metric-lbl">Clearance Clashes</span>
         </div>
         <div className="metric-box">
+          <span className="metric-val" style={{ color: (m.support_violations || 0) === 0 ? '#4ade80' : '#f87171' }}>
+            {m.support_violations || 0}
+          </span>
+          <span className="metric-lbl">Support Issues</span>
+        </div>
+        <div className="metric-box">
           <span className="metric-val" style={{ color: '#38bdf8' }}>
             {m.constraints_satisfied || 0}/{m.constraints_total || 0}
           </span>
@@ -96,12 +143,16 @@ export const VerificationPanel: React.FC<VerificationPanelProps> = ({
           <ul className="violations-list">
             {finalReport.violations.map((v, i) => (
               <li key={`v-${i}`} className="violation-item">
+                <span className={`sev sev-${v.severity}`}>{v.severity}</span>
                 <span className="v-kind">[{v.kind}]</span> {v.message}
+                {v.suggestion && <div className="v-suggestion">→ {v.suggestion}</div>}
               </li>
             ))}
           </ul>
         </div>
       )}
+
+      {semantic && <SemanticSection report={semantic} />}
     </div>
   );
 };
