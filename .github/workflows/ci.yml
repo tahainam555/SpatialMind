@@ -32,11 +32,23 @@ jobs:
       - run: ruff format --check .
       - run: mypy src
       - run: pytest --cov-report=xml
+      - name: Evaluation suite (regression gate, proposal §9 metrics)
+        run: python -m spatialmind.evaluation --provider mock --check --markdown evaluation-report.md --json evaluation-report.json
+      - name: Publish evaluation summary
+        if: matrix.python-version == '3.11'
+        run: cat evaluation-report.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: matrix.python-version == '3.11'
         with:
           name: backend-coverage
           path: backend/coverage.xml
+      - uses: actions/upload-artifact@v4
+        if: matrix.python-version == '3.11'
+        with:
+          name: evaluation-report
+          path: |
+            backend/evaluation-report.md
+            backend/evaluation-report.json
 
   frontend:
     name: Frontend (lint, build)

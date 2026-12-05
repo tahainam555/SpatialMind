@@ -1,25 +1,64 @@
 """LLM providers for the Scene Understanding agent.
 
-A provider turns (system instructions, user prompt) into raw JSON text. Keeping the provider
-behind a tiny interface means the agent, the CI pipeline and the tests never depend on a
-specific vendor: ``MockProvider`` is a deterministic rule-based parser, ``GeminiProvider``
-calls Google's Gemini API.
+A provider turns (system instructions, user prompt, optional images) into raw JSON text.
+Keeping the provider behind a tiny interface means the agent, the CI pipeline and the tests
+never depend on a specific vendor: ``MockProvider`` is a deterministic rule-based parser,
+``GeminiProvider`` calls Google's Gemini API (text + vision).
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import re
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, Protocol
 
-from spatialmind.catalog import CATALOG, normalize_category
+from spatialmind.catalog import CATALOG, get_entry, normalize_category
 from spatialmind.config import Settings
+
+ALLOWED_IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp")
+MAX_IMAGE_BYTES = 4 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class ImageInput:
+    """An image passed to a vision-capable model (reference photo or rendered scene)."""
+
+    data: bytes
+    mime_type: str = "image/png"
+
+    @classmethod
+    def from_data_url(cls, value: str) -> ImageInput:
+        """Parse ``data:image/png;base64,....`` (or bare base64, assumed PNG)."""
+        mime = "image/png"
+        payload = value
+        match = re.match(r"data:([\w/+.-]+);base64,(.*)", value, re.DOTALL)
+        if match:
+            mime, payload = match.group(1).lower(), match.group(2)
+        if mime not in ALLOWED_IMAGE_TYPES:
+            raise ValueError(f"unsupported image type {mime}; use PNG, JPEG or WebP")
+        try:
+            data = base64.b64decode(payload, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("image is not valid base64") from exc
+        if not data:
+            raise ValueError("image is empty")
+        if len(data) > MAX_IMAGE_BYTES:
+            raise ValueError("image is larger than 4 MB")
+        return cls(data=data, mime_type=mime)
 
 
 class LLMProvider(Protocol):
     name: str
 
-    def generate_json(self, system: str, prompt: str) -> str: ...
+    def generate_json(self, system: str, prompt: str, images: Sequence[ImageInput] = ()) -> str: ...
+
+
+def supports_vision(provider: LLMProvider) -> bool:
+    return bool(getattr(provider, "supports_vision", False))
 
 
 # -- Gemini ---------------------------------------------------------------------------
@@ -27,8 +66,11 @@ class LLMProvider(Protocol):
 
 class GeminiProvider:
     name = "gemini"
+    supports_vision = True
 
-    def __init__(self, api_key: str, model: str = "gemini-2.5-flash", client: Any = None) -> None:
+    def __init__(
+        self, api_key: str, model: str = "gemini-3.5-flash-lite", client: Any = None
+    ) -> None:
         self._api_key = api_key
         self.model = model
         self._client = client
@@ -40,17 +82,24 @@ class GeminiProvider:
             self._client = genai.Client(api_key=self._api_key)
         return self._client
 
-    def generate_json(self, system: str, prompt: str) -> str:
+    def generate_json(self, system: str, prompt: str, images: Sequence[ImageInput] = ()) -> str:
         from google.genai import types
 
+        config = types.GenerateContentConfig(
+            system_instruction=system,
+            response_mime_type="application/json",
+            temperature=0.1,
+        )
+        contents: Any = prompt
+        if images:
+            contents = [
+                *(types.Part.from_bytes(data=img.data, mime_type=img.mime_type) for img in images),
+                prompt,
+            ]
         response = self._get_client().models.generate_content(
             model=self.model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system,
-                response_mime_type="application/json",
-                temperature=0.1,
-            ),
+            contents=contents,
+            config=config,
         )
         return str(response.text)
 
@@ -58,8 +107,20 @@ class GeminiProvider:
 # -- Deterministic mock ---------------------------------------------------------------
 
 _NUMBER_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4}
-_NEAR_WORDS = r"\b(?:near|next to|close to|beside|by)\b"
+_NEAR_WORDS = r"\b(?:near|close to|by)\b"
 _AWAY_WORDS = r"\b(?:away from|far from|far away from)\b"
+_BESIDE_WORDS = r"\b(?:beside|next to|alongside|flanking|on (?:either|each|both) sides? of)\b"
+_OPPOSITE_WORDS = r"\b(?:opposite(?: to)?|across from)\b"
+_FACING_WORDS = r"\b(?:facing|faces|that faces|turned towards)\b"
+_ON_WORDS = r"\b(?:on top of|on|upon)\s+(?:the |a |an |each |every |both )?"
+# Relation phrases checked per clause, most specific first.
+_RELATION_PATTERNS = (
+    (_AWAY_WORDS, "AWAY_FROM"),
+    (_BESIDE_WORDS, "BESIDE"),
+    (_OPPOSITE_WORDS, "OPPOSITE"),
+    (_FACING_WORDS, "FACING"),
+    (_NEAR_WORDS, "NEAR"),
+)
 _WALL_WORDS = r"against (?:the |a )?(?:(north|south|east|west) )?wall"
 _STYLE_WORDS = ("modern", "minimalist", "cozy", "rustic", "industrial", "classic", "scandinavian")
 _NAMES = sorted(
@@ -72,11 +133,15 @@ _OPENING_RE = re.compile(r"\b(window|door)s?\b")
 
 
 class MockProvider:
-    """Rule-based text -> scene-spec JSON. Deterministic stand-in for an LLM."""
+    """Rule-based text -> scene-spec JSON. Deterministic stand-in for an LLM.
+
+    It cannot see images: any reference image is ignored (``supports_vision`` is False).
+    """
 
     name = "mock"
+    supports_vision = False
 
-    def generate_json(self, system: str, prompt: str) -> str:
+    def generate_json(self, system: str, prompt: str, images: Sequence[ImageInput] = ()) -> str:
         return json.dumps(self.parse(prompt))
 
     # Mentions are (position, kind, value) where kind is "object" or "opening".
@@ -106,7 +171,10 @@ class MockProvider:
 
     def parse(self, prompt: str) -> dict[str, Any]:
         text = prompt.lower()
-        if re.search(r"living|lounge|sitting", text):
+        # An explicit "bedroom" wins: "a bedroom with a study desk" is still a bedroom.
+        if re.search(r"\bbed ?rooms?\b", text):
+            room_type = "bedroom"
+        elif re.search(r"living|lounge|sitting", text):
             room_type = "living_room"
         elif re.search(r"office|study|workspace", text):
             room_type = "office"
@@ -118,7 +186,6 @@ class MockProvider:
         for pos, kind, value in mentions:
             if kind == "object":
                 quantities[value] = max(quantities.get(value, 0), self._quantity(text, pos))
-        objects = [{"category": c, "quantity": q} for c, q in quantities.items()]
 
         constraints: list[dict[str, Any]] = []
         last_subject: str | None = None
@@ -135,13 +202,30 @@ class MockProvider:
             clause_objects = [m for m in local if m[1] == "object"]
             clause_subject: str | None = None
 
-            for pattern, ctype in ((_AWAY_WORDS, "AWAY_FROM"), (_NEAR_WORDS, "NEAR")):
+            for pattern, ctype in _RELATION_PATTERNS:
                 for m in re.finditer(pattern, clause):
                     subject = _subject_before(clause_objects, m.start(), last_subject)
                     target = _target_after(local, m.end(), subject) if subject else None
                     if subject and target:
-                        constraints.append({"type": ctype, "subject": subject, "target": target})
+                        # "next to the window" is proximity, not side-by-side furniture
+                        kind = (
+                            "NEAR" if ctype == "BESIDE" and target in ("window", "door") else ctype
+                        )
+                        constraints.append({"type": kind, "subject": subject, "target": target})
                         clause_subject = subject
+            for m in re.finditer(_ON_WORDS, clause):
+                # "lamp on the nightstand": the supporter must follow immediately, and only
+                # objects that can rest on furniture take ON (so "bed on the north wall" doesn't).
+                subject = _subject_before(clause_objects, m.start(), last_subject)
+                nxt = [o for o in clause_objects if o[0] == m.end()]
+                if subject and nxt and get_entry(subject).is_supported:
+                    supporter = nxt[0][2]
+                    constraints.append({"type": "ON", "subject": subject, "target": supporter})
+                    clause_subject = subject
+                    if re.search(r"\b(?:each|every|both)\b", m.group(0)):  # "a lamp on each"
+                        quantities[subject] = max(
+                            quantities.get(subject, 1), quantities.get(supporter, 1)
+                        )
             for m in re.finditer(_WALL_WORDS, clause):
                 subject = _subject_before(clause_objects, m.start(), last_subject)
                 if subject:
@@ -161,6 +245,7 @@ class MockProvider:
                     constraints.append({"type": "CLEARANCE", "subject": category, "distance": 0.8})
 
         style = next((w for w in _STYLE_WORDS if w in text), None)
+        objects = [{"category": c, "quantity": q} for c, q in quantities.items()]
         return {
             "room_type": room_type,
             "objects": objects,

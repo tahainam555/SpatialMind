@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "spatialmind"
-version = "0.1.0"
+version = "0.2.0"
 description = "SpatialMind: agentic VLM with spatial memory for indoor 3D scene generation"
 requires-python = ">=3.10"
 dependencies = [
@@ -13,6 +13,7 @@ dependencies = [
     "pydantic>=2.6",
     "pydantic-settings>=2.2",
     "google-genai>=0.3",
+    "pillow>=10.1",
 ]
 
 [project.optional-dependencies]

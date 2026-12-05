@@ -12,7 +12,7 @@ import re
 
 from pydantic import ValidationError
 
-from spatialmind.agents.llm import LLMProvider
+from spatialmind.agents.llm import ImageInput, LLMProvider
 from spatialmind.catalog import CATALOG
 from spatialmind.schemas import ConstraintType, Room, SceneSpec, Wall
 
@@ -33,6 +33,14 @@ def build_system_prompt() -> str:
             f'"wall":"north"}} (wall is optional; one of {", ".join(w.value for w in Wall)})',
             f'- {ConstraintType.CLEARANCE.value}: {{"type":"CLEARANCE","subject":"wardrobe",'
             '"distance":0.8}} (free space in metres in front of the object)',
+            f'- {ConstraintType.BESIDE.value}: {{"type":"BESIDE","subject":"nightstand",'
+            '"target":"bed"}} (side by side, e.g. "beside", "next to", "on either side of")',
+            f'- {ConstraintType.OPPOSITE.value}: {{"type":"OPPOSITE","subject":"wardrobe",'
+            '"target":"bed"}} (across from the target, fronts facing each other)',
+            f'- {ConstraintType.FACING.value}: {{"type":"FACING","subject":"sofa",'
+            '"target":"tv_stand"}} (subject turned towards the target)',
+            f'- {ConstraintType.ON.value}: {{"type":"ON","subject":"table_lamp",'
+            '"target":"nightstand"}} (subject rests on top of the target)',
         ]
     )
     return (
@@ -44,7 +52,10 @@ def build_system_prompt() -> str:
         f"{constraint_help}\n"
         "- style: short style word or null.\n"
         "Do NOT output coordinates or room dimensions. Only include constraints the user "
-        "stated or clearly implied. Do not invent furniture the user did not ask for."
+        "stated or clearly implied. Do not invent furniture the user did not ask for.\n"
+        "If a reference image is attached, use it ONLY for semantic and stylistic cues (room "
+        "type, which furniture is visible, style, colours, materials) and merge them with the "
+        "text; the text wins when they disagree. Never try to reproduce exact geometry."
     )
 
 
@@ -84,6 +95,7 @@ class UnderstandingAgent:
         description: str,
         room_width: float | None = None,
         room_depth: float | None = None,
+        image: ImageInput | None = None,
     ) -> SceneSpec:
         if not description.strip():
             raise UnderstandingError("description is empty")
@@ -91,7 +103,10 @@ class UnderstandingAgent:
         last_error = ""
         for _ in range(self.max_retries + 1):
             try:
-                raw = self.provider.generate_json(self.system, prompt)
+                if image is not None:
+                    raw = self.provider.generate_json(self.system, prompt, [image])
+                else:
+                    raw = self.provider.generate_json(self.system, prompt)
             except Exception as exc:  # network, quota, auth... never crash the pipeline
                 raise UnderstandingError(f"LLM provider error: {exc}") from exc
             try:
