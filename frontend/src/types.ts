@@ -90,6 +90,8 @@ export interface ScenePayloadObject {
   asset: string;
   asset_source: string;
   model_path?: string | null;
+  texture_path?: string | null;
+  thumbnail_path?: string | null;
   scale: [number, number, number];
   location: [number, number, number];
   rotation_z_deg: number;

@@ -20,6 +20,8 @@ htmlcov/
 renders/
 evaluation-report.*
 assets/manifest*.json
+assets/3d-future/
+assets/sample/
 
 # Node
 node_modules/

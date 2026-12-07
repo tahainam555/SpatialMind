@@ -1,8 +1,10 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { styleFor } from '../colors';
-import type { RenderResult, ScenePayload } from '../types';
+import type { RenderResult, ScenePayload, ScenePayloadObject } from '../types';
+import { Icon } from './Icon';
 
 interface Viewer3DProps {
   scene: ScenePayload;
@@ -16,7 +18,7 @@ const DOOR_H = 2.1;
 const SILL = 0.9;
 const HEAD = 2.1;
 
-type Piece = { cx: number; cy: number; cz: number; sx: number; sy: number; sz: number };
+type Piece = { wall: string; cx: number; cy: number; cz: number; sx: number; sy: number; sz: number };
 
 /** Wall boxes in plan coordinates (x east, y north, z up), with holes for doors/windows. */
 function wallPieces(scene: ScenePayload): Piece[] {
@@ -47,10 +49,10 @@ function wallPieces(scene: ScenePayload): Piece[] {
       const cz = (z0 + z1) / 2;
       const sz = z1 - z0;
       if (along <= 1e-6 || sz <= 1e-6) continue;
-      if (wall === 'north') out.push({ cx: mid, cy: D + WALL_T / 2, cz, sx: along, sy: WALL_T, sz });
-      else if (wall === 'south') out.push({ cx: mid, cy: -WALL_T / 2, cz, sx: along, sy: WALL_T, sz });
-      else if (wall === 'east') out.push({ cx: W + WALL_T / 2, cy: mid, cz, sx: WALL_T, sy: along, sz });
-      else out.push({ cx: -WALL_T / 2, cy: mid, cz, sx: WALL_T, sy: along, sz });
+      if (wall === 'north') out.push({ wall, cx: mid, cy: D + WALL_T / 2, cz, sx: along, sy: WALL_T, sz });
+      else if (wall === 'south') out.push({ wall, cx: mid, cy: -WALL_T / 2, cz, sx: along, sy: WALL_T, sz });
+      else if (wall === 'east') out.push({ wall, cx: W + WALL_T / 2, cy: mid, cz, sx: WALL_T, sy: along, sz });
+      else out.push({ wall, cx: -WALL_T / 2, cy: mid, cz, sx: WALL_T, sy: along, sz });
     }
   }
   return out;
@@ -59,41 +61,83 @@ function wallPieces(scene: ScenePayload): Piece[] {
 // Plan (x, y, z-up) -> three.js (x, y-up, z): x stays, plan z -> y, plan y -> -z.
 const toThree = (x: number, y: number, z: number) => new THREE.Vector3(x, z, -y);
 
+// Parsed meshes and textures are cached per asset for the whole session.
+const meshCache = new Map<string, Promise<THREE.Group>>();
+const textureCache = new Map<string, Promise<THREE.Texture | null>>();
+const hasMesh = (o: ScenePayloadObject) => o.asset_source !== 'procedural' && Boolean(o.model_path);
+
+function loadMesh(asset: string): Promise<THREE.Group> {
+  let p = meshCache.get(asset);
+  if (!p) {
+    p = new OBJLoader().loadAsync(`/api/asset-files/model/${asset}`);
+    meshCache.set(asset, p);
+    p.catch(() => meshCache.delete(asset));
+  }
+  return p;
+}
+
+function loadTexture(asset: string): Promise<THREE.Texture | null> {
+  let p = textureCache.get(asset);
+  if (!p) {
+    p = new THREE.TextureLoader()
+      .loadAsync(`/api/asset-files/texture/${asset}`)
+      .then((t) => {
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.anisotropy = 4;
+        return t;
+      })
+      .catch(() => null);
+    textureCache.set(asset, p);
+  }
+  return p;
+}
+
 export const Viewer3D: React.FC<Viewer3DProps> = ({ scene, violatingIds, render }) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const violatingKey = violatingIds.join(',');
+  const meshCount = scene.objects.filter(hasMesh).length;
+  const [useModels, setUseModels] = useState(true);
+  const [loaded, setLoaded] = useState(0);
 
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
+    let disposed = false;
+    setLoaded(0);
     const violating = new Set(violatingKey ? violatingKey.split(',') : []);
     const { width: W, depth: D, height: H } = scene.room;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
     renderer.setSize(mount.clientWidth, mount.clientHeight);
     mount.appendChild(renderer.domElement);
 
     const world = new THREE.Scene();
-    world.background = new THREE.Color(0x0d1117);
+    world.background = new THREE.Color(0xeef1f6);
 
-    const camera = new THREE.PerspectiveCamera(45, mount.clientWidth / mount.clientHeight, 0.1, 100);
+    const camera = new THREE.PerspectiveCamera(40, mount.clientWidth / mount.clientHeight, 0.1, 100);
     const span = Math.max(W, D);
-    camera.position.copy(toThree(W * 1.15, -D * 0.75, H + span * 0.9));
-    const centre = toThree(W / 2, D / 2, 0.3);
+    camera.position.copy(toThree(W / 2 + span * 1.05, D / 2 - span * 1.35, H + span * 1.05));
+    const centre = toThree(W / 2, D / 2, 0.4);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.copy(centre);
     controls.enableDamping = true;
     controls.maxPolarAngle = Math.PI / 2.05;
+    controls.minDistance = 1.5;
+    controls.maxDistance = span * 4;
     controls.update();
 
-    world.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.4));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-    sun.position.copy(toThree(W * 0.2, -D * 0.4, H + 6));
+    world.add(new THREE.HemisphereLight(0xffffff, 0xc9c1b4, 1.35));
+    const sun = new THREE.DirectionalLight(0xfff6e8, 2.1);
+    sun.position.copy(toThree(W * 0.15, -D * 0.5, H + 5));
     sun.target.position.copy(centre);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.bias = -0.0004;
     const shadowCam = sun.shadow.camera;
     shadowCam.left = -span;
     shadowCam.right = span;
@@ -108,21 +152,43 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({ scene, violatingIds, render 
       return new THREE.Mesh(geo, mat);
     };
 
-    const floorMat = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.9 });
+    // Ground and floor
+    const groundMat = new THREE.ShadowMaterial({ opacity: 0.12 });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(span * 6, span * 6), groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.copy(toThree(W / 2, D / 2, -0.021));
+    ground.receiveShadow = true;
+    disposables.push(ground.geometry, groundMat);
+    world.add(ground);
+
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0xe9e1d4, roughness: 0.85 });
     const floor = box(W, D, 0.02, floorMat);
     floor.position.copy(toThree(W / 2, D / 2, -0.01));
     floor.receiveShadow = true;
     world.add(floor);
+    const grid = new THREE.GridHelper(Math.ceil(span), Math.ceil(span), 0xcfc6b8, 0xdcd4c7);
+    grid.scale.set(W / Math.ceil(span), 1, D / Math.ceil(span));
+    grid.position.copy(toThree(W / 2, D / 2, 0.001));
+    disposables.push(grid.geometry, grid.material as THREE.Material);
+    world.add(grid);
 
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.22 });
+    // Back walls read as walls; the two facing the camera stay see-through.
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, roughness: 0.9 });
+    const nearWallMat = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.12, depthWrite: false });
+    const edgeMat = new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.6 });
     for (const p of wallPieces(scene)) {
-      const m = box(p.sx, p.sy, p.sz, wallMat);
+      const m = box(p.sx, p.sy, p.sz, p.wall === 'south' || p.wall === 'east' ? nearWallMat : wallMat);
       m.position.copy(toThree(p.cx, p.cy, p.cz));
+      m.receiveShadow = true;
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), edgeMat);
+      disposables.push(edges.geometry);
+      m.add(edges);
       world.add(m);
     }
     for (const op of scene.room.openings) {
-      const color = op.kind === 'door' ? 0xf59e0b : 0x38bdf8;
-      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55 });
+      const color = op.kind === 'door' ? 0xd97706 : 0x0ea5e9;
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: op.kind === 'door' ? 0.35 : 0.22 });
+      disposables.push(mat);
       const z0 = op.kind === 'door' ? 0 : SILL;
       const z1 = op.kind === 'door' ? DOOR_H : HEAD;
       const horizontal = op.wall === 'north' || op.wall === 'south';
@@ -140,7 +206,7 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({ scene, violatingIds, render 
       const bad = violating.has(obj.id);
       const mat = new THREE.MeshStandardMaterial({
         color: bad ? 0xef4444 : styleFor(obj.category).hex,
-        roughness: 0.6,
+        roughness: 0.7,
         emissive: bad ? 0x7f1d1d : 0x000000,
       });
       disposables.push(mat);
@@ -151,18 +217,57 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({ scene, violatingIds, render 
       body.receiveShadow = true;
       group.add(body);
       // Front edge marker: plan local -y (the object's front) is three local +z.
+      let marker: THREE.Mesh | null = null;
       if (!obj.supported_by) {
-        const markerMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+        const markerMat = new THREE.MeshBasicMaterial({ color: 0x4f46e5 });
         disposables.push(markerMat);
-        const marker = box(w * 0.8, 0.05, 0.03, markerMat);
+        marker = box(w * 0.8, 0.05, 0.03, markerMat);
         marker.position.set(0, h + 0.016, d / 2 - 0.03);
         group.add(marker);
       }
       group.position.copy(toThree(x, y, z));
       group.rotation.y = (obj.rotation_z_deg * Math.PI) / 180;
       world.add(group);
+
+      if (useModels && hasMesh(obj)) {
+        // Swap the box for the retrieved mesh, normalised to its base and scaled to the plan.
+        Promise.all([loadMesh(obj.asset), obj.texture_path ? loadTexture(obj.asset) : Promise.resolve(null)])
+          .then(([template, texture]) => {
+            if (disposed) return;
+            const model = template.clone(true);
+            const meshMat = new THREE.MeshStandardMaterial({
+              map: texture,
+              color: texture ? 0xffffff : styleFor(obj.category).hex,
+              roughness: 0.78,
+              emissive: bad ? 0x991b1b : 0x000000,
+              emissiveIntensity: bad ? 0.6 : 0,
+            });
+            disposables.push(meshMat);
+            model.traverse((child) => {
+              if (child instanceof THREE.Mesh) {
+                child.material = meshMat;
+                child.castShadow = true;
+                child.receiveShadow = true;
+              }
+            });
+            const bounds = new THREE.Box3().setFromObject(model);
+            const size = bounds.getSize(new THREE.Vector3());
+            const mid = bounds.getCenter(new THREE.Vector3());
+            model.position.set(-mid.x, -bounds.min.y, -mid.z);
+            const holder = new THREE.Group();
+            holder.add(model);
+            holder.scale.set(w / (size.x || 1), h / (size.y || 1), d / (size.z || 1));
+            group.remove(body);
+            if (marker) group.remove(marker);
+            group.add(holder);
+            setLoaded((n) => n + 1);
+          })
+          .catch(() => {
+            /* keep the box: the plan is still shown faithfully */
+          });
+      }
     }
-    disposables.push(floorMat, wallMat);
+    disposables.push(floorMat, wallMat, nearWallMat, edgeMat);
 
     let frame = 0;
     const animate = () => {
@@ -182,6 +287,7 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({ scene, violatingIds, render 
     resize.observe(mount);
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(frame);
       resize.disconnect();
       controls.dispose();
@@ -189,19 +295,32 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({ scene, violatingIds, render 
       renderer.dispose();
       mount.removeChild(renderer.domElement);
     };
-  }, [scene, violatingKey]);
+  }, [scene, violatingKey, useModels]);
 
   const rendered = render?.status === 'rendered' && render.run_id ? render : null;
 
   return (
-    <div className="viewer3d-card">
-      <div className="scene-viewer-header">
-        <div className="scene-title-group">
-          <span className="live-dot" />
-          <h3 className="scene-title">3D Scene Preview</h3>
-          <span className="room-dim-pill">{scene.format}</span>
+    <div className="card viewer3d-card">
+      <div className="card-head">
+        <div>
+          <h3 className="card-title">3D scene</h3>
+          <p className="card-sub">Drag to orbit · scroll to zoom · right-drag to pan</p>
         </div>
-        <span className="viewer3d-hint">Drag to orbit · scroll to zoom · right-drag to pan</span>
+        <div className="chip-row">
+          {meshCount > 0 && useModels && (
+            <span className="chip muted">
+              {loaded}/{meshCount} meshes loaded
+            </span>
+          )}
+          <div className="seg seg-sm" role="tablist" aria-label="3D display mode">
+            <button type="button" className={useModels ? 'active' : ''} onClick={() => setUseModels(true)} disabled={meshCount === 0}>
+              Models
+            </button>
+            <button type="button" className={!useModels ? 'active' : ''} onClick={() => setUseModels(false)}>
+              Boxes
+            </button>
+          </div>
+        </div>
       </div>
       <div ref={mountRef} className="viewer3d-canvas" />
 
@@ -209,11 +328,12 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({ scene, violatingIds, render 
         {rendered ? (
           <>
             <div className="render-strip-head">
+              <Icon name="film" size={16} />
               <strong>Blender {rendered.blender_version}</strong> · {rendered.message}
               {rendered.construction_issues.length === 0 ? (
-                <span className="step-badge-pass"> ✓ built geometry matches the plan</span>
+                <span className="chip ok">built geometry matches the plan</span>
               ) : (
-                <span className="step-badge-fail"> ✗ {rendered.construction_issues.join('; ')}</span>
+                <span className="chip bad">{rendered.construction_issues.join('; ')}</span>
               )}
             </div>
             <div className="render-images">
@@ -223,10 +343,12 @@ export const Viewer3D: React.FC<Viewer3DProps> = ({ scene, violatingIds, render 
             </div>
           </>
         ) : (
-          <p className="payload-note">
+          <p className="note">
             {render?.status === 'failed'
               ? `Blender render failed: ${render.message}`
-              : 'Browser preview of the verified scene payload. Set BLENDER_PATH on the server to also build, render and save the scene in Blender (Agent 3).'}
+              : meshCount === 0
+                ? 'Box preview of the verified scene payload. Index 3D-FUTURE or generate the demo pack to see furniture models.'
+                : 'Browser preview of the verified payload with the retrieved meshes. Set BLENDER_PATH on the server to also build and render the scene in Blender.'}
           </p>
         )}
       </div>

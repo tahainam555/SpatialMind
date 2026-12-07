@@ -15,8 +15,10 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
     static_dir: str = ""
-    # Agent 3: optional asset manifest (built from 3D-FUTURE by scripts/index_3dfuture.py).
-    asset_manifest: str = ""
+    # Agent 3: comma-separated asset manifests; missing files are skipped. The defaults pick up
+    # an indexed 3D-FUTURE subset (python -m spatialmind.asset_indexer) and the demo pack
+    # (python -m spatialmind.sample_assets) as soon as they exist; neither is committed.
+    asset_manifest: str = "assets/manifest.json,assets/sample/manifest.json"
     # Agent 3: path to the Blender executable; empty disables 3D construction/rendering.
     blender_path: str = ""
     blender_timeout_s: int = 300
