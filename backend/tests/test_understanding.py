@@ -124,6 +124,48 @@ def test_gemini_provider_uses_injected_client() -> None:
     assert calls["config"].response_mime_type == "application/json"
 
 
+class ApiError(Exception):
+    def __init__(self, code: int) -> None:
+        super().__init__(f"{code} error")
+        self.code = code
+
+
+def _flaky_client(failures: list[int]) -> SimpleNamespace:
+    """A client that raises the given HTTP codes in order, then succeeds."""
+
+    def generate_content(**_: Any) -> SimpleNamespace:
+        if failures:
+            raise ApiError(failures.pop(0))
+        return SimpleNamespace(text="{}")
+
+    return SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
+
+
+def test_gemini_provider_retries_transient_errors() -> None:
+    waits: list[float] = []
+    client = _flaky_client([503, 429])
+    provider = GeminiProvider("key", client=client, backoff_s=1.0, sleep=waits.append)
+    assert provider.generate_json("sys", "a bed") == "{}"
+    assert waits == [1.0, 2.0]
+
+
+def test_gemini_provider_gives_up_after_max_attempts() -> None:
+    waits: list[float] = []
+    client = _flaky_client([503, 503, 503])
+    provider = GeminiProvider("key", client=client, max_attempts=3, sleep=waits.append)
+    with pytest.raises(ApiError):
+        provider.generate_json("sys", "a bed")
+    assert len(waits) == 2
+
+
+def test_gemini_provider_does_not_retry_client_errors() -> None:
+    waits: list[float] = []
+    provider = GeminiProvider("key", client=_flaky_client([400]), sleep=waits.append)
+    with pytest.raises(ApiError):
+        provider.generate_json("sys", "a bed")
+    assert waits == []
+
+
 class Exploding:
     name = "exploding"
 

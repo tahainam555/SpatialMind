@@ -12,7 +12,8 @@ import base64
 import binascii
 import json
 import re
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -21,6 +22,8 @@ from spatialmind.config import Settings
 
 ALLOWED_IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp")
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
+# HTTP codes worth retrying: rate limit and temporary server overload.
+TRANSIENT_CODES = frozenset({429, 500, 503, 504})
 
 
 @dataclass(frozen=True)
@@ -69,11 +72,21 @@ class GeminiProvider:
     supports_vision = True
 
     def __init__(
-        self, api_key: str, model: str = "gemini-3.5-flash-lite", client: Any = None
+        self,
+        api_key: str,
+        model: str = "gemini-3.5-flash-lite",
+        client: Any = None,
+        *,
+        max_attempts: int = 4,
+        backoff_s: float = 1.5,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._api_key = api_key
         self.model = model
         self._client = client
+        self.max_attempts = max(1, max_attempts)
+        self.backoff_s = backoff_s
+        self._sleep = sleep
 
     def _get_client(self) -> Any:
         if self._client is None:
@@ -96,12 +109,21 @@ class GeminiProvider:
                 *(types.Part.from_bytes(data=img.data, mime_type=img.mime_type) for img in images),
                 prompt,
             ]
-        response = self._get_client().models.generate_content(
-            model=self.model,
-            contents=contents,
-            config=config,
-        )
-        return str(response.text)
+        for attempt in range(self.max_attempts):
+            try:
+                response = self._get_client().models.generate_content(
+                    model=self.model,
+                    contents=contents,
+                    config=config,
+                )
+                return str(response.text)
+            except Exception as exc:
+                # Gemini sheds load with 503 "high demand" / 429; those clear within seconds.
+                last = attempt == self.max_attempts - 1
+                if last or getattr(exc, "code", None) not in TRANSIENT_CODES:
+                    raise
+                self._sleep(self.backoff_s * 2**attempt)
+        raise AssertionError("unreachable")  # pragma: no cover
 
 
 # -- Deterministic mock ---------------------------------------------------------------
