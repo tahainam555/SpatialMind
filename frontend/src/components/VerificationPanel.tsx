@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { SemanticReport, VerificationReport } from '../types';
+import { Icon } from './Icon';
 
 interface VerificationPanelProps {
   initialReport: VerificationReport;
@@ -9,42 +10,65 @@ interface VerificationPanelProps {
   semantic?: SemanticReport | null;
 }
 
+const CHECKS: Array<{ key: string; label: string }> = [
+  { key: 'collisions', label: 'Collisions' },
+  { key: 'boundary_violations', label: 'Out of bounds' },
+  { key: 'opening_blocks', label: 'Door / window' },
+  { key: 'clearance_violations', label: 'Clearance' },
+  { key: 'support_violations', label: 'Support' },
+];
+
+/** "NEAR(desk, window)" -> ["near", "desk, window"] for readable rows. */
+const splitConstraint = (c: string): [string, string] => {
+  const m = /^(\w+)\((.*)\)$/.exec(c);
+  return m ? [m[1].replace(/_/g, ' ').toLowerCase(), m[2]] : [c, ''];
+};
+
 const SemanticSection: React.FC<{ report: SemanticReport }> = ({ report }) => {
   const [showImage, setShowImage] = useState(false);
   const oracle = report.verifier === 'geometric-oracle';
   return (
-    <div className="constraints-section semantic-section">
-      <h5 className="sub-heading">
-        Semantic Verification (VLM){' '}
-        <span className={`pill ${oracle ? 'pill-time' : 'pill-refined'}`}>{report.verifier}</span>
-      </h5>
-      <p className="payload-note">
+    <section className="verif-section">
+      <div className="section-head">
+        <h4>
+          <Icon name="eye" size={16} /> Semantic check
+        </h4>
+        <span className={`chip ${oracle ? 'muted' : 'info'}`}>{oracle ? 'geometric oracle' : report.verifier}</span>
+      </div>
+      <p className="note">
         {report.message}
-        {report.status === 'ok' && !oracle && ` · agreement with geometry ${Math.round(report.agreement * 100)}%`}
+        {report.status === 'ok' && !oracle && ` · ${Math.round(report.agreement * 100)}% agreement with geometry`}
       </p>
       {report.results.length > 0 && (
-        <div className="constraint-list">
-          {report.results.map((r, i) => (
-            <div key={`sr-${i}`} className={`constraint-item ${r.satisfied ? 'c-pass' : 'c-fail'}`}>
-              <span className="c-status">{r.satisfied ? '✓' : '✗'}</span>
-              <span className="c-code">{r.constraint}</span>
-              <span className="c-detail">
-                {oracle ? r.statement : `${r.reason} (conf ${r.confidence.toFixed(2)})`}
-                {!r.agrees && <strong className="disagree-tag"> ≠ geometry</strong>}
-              </span>
-            </div>
-          ))}
-        </div>
+        <ul className="rows">
+          {report.results.map((r, i) => {
+            const [kind, args] = splitConstraint(r.constraint);
+            return (
+              <li key={`sr-${i}`} className={`row ${r.satisfied ? 'ok' : 'bad'}`}>
+                <span className="row-icon">
+                  <Icon name={r.satisfied ? 'check' : 'x'} size={14} />
+                </span>
+                <span className="row-main">
+                  <span className="row-kind">{kind}</span> {args}
+                  <span className="row-detail">
+                    {oracle ? r.statement : `${r.reason} · confidence ${r.confidence.toFixed(2)}`}
+                    {!r.agrees && <strong className="disagree"> · disagrees with geometry</strong>}
+                  </span>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
       )}
       {report.image_png_b64 && (
-        <button type="button" className="reset-btn" onClick={() => setShowImage((v) => !v)}>
-          {showImage ? 'Hide' : 'Show'} the rendered plan the verifier sees
+        <button type="button" className="link-btn" onClick={() => setShowImage((v) => !v)}>
+          {showImage ? 'Hide' : 'Show'} the image the verifier sees
         </button>
       )}
       {showImage && report.image_png_b64 && (
-        <img className="semantic-image" src={`data:image/png;base64,${report.image_png_b64}`} alt="Rendered plan sent to the VLM" />
+        <img className="semantic-image" src={`data:image/png;base64,${report.image_png_b64}`} alt="Rendered plan sent to the vision model" />
       )}
-    </div>
+    </section>
   );
 };
 
@@ -55,101 +79,98 @@ export const VerificationPanel: React.FC<VerificationPanelProps> = ({
   iterations,
   semantic,
 }) => {
-  const scorePercent = Math.round(finalReport.score * 100);
   const m = finalReport.metrics;
+  const met = m.constraints_satisfied ?? 0;
+  const total = m.constraints_total ?? 0;
 
   return (
-    <div className="verification-card">
-      <div className="verif-header">
-        <h4 className="card-heading">Agent 4: Verification & Metrics</h4>
-        <div className="verif-score-badge" style={{ backgroundColor: finalReport.passed ? 'rgba(34, 197, 94, 0.15)' : 'rgba(239, 68, 68, 0.15)', color: finalReport.passed ? '#4ade80' : '#f87171' }}>
-          {finalReport.passed ? '✓ Valid Scene' : '✗ Issues Found'} • {scorePercent}% Score
+    <div className="card verif-card">
+      <div className="card-head">
+        <div>
+          <h3 className="card-title">Verification</h3>
+          <p className="card-sub">Agent 4 · geometric checks on the final layout</p>
         </div>
+        <span className={`chip ${finalReport.passed ? 'ok' : 'bad'} chip-lg`}>
+          <Icon name={finalReport.passed ? 'check' : 'alert'} size={14} />
+          {finalReport.passed ? 'Valid' : 'Issues'} · {Math.round(finalReport.score * 100)}%
+        </span>
       </div>
 
       {refined && (
-        <div className="refinement-alert">
-          <span className="alert-icon">🔄</span>
-          <div className="alert-body">
-            <strong>Verification Feedback Triggered Re-plan:</strong>
-            <p>
-              The initial layout had {initialReport.violations.length} violation(s).
-              Spatial memory updated with rejected poses, and the planner successfully re-arranged objects in {iterations} iteration(s).
-            </p>
+        <div className="callout info">
+          <Icon name="loop" size={18} />
+          <div>
+            <strong>Repaired by the refinement loop.</strong> The first layout had{' '}
+            {initialReport.violations.length} violation{initialReport.violations.length === 1 ? '' : 's'}; spatial
+            memory recorded the rejected poses and the planner fixed them in {iterations} iteration
+            {iterations === 1 ? '' : 's'}.
           </div>
         </div>
       )}
 
-      {/* Numerical Metrics Grid */}
-      <div className="metrics-grid">
-        <div className="metric-box">
-          <span className="metric-val" style={{ color: (m.collisions || 0) === 0 ? '#4ade80' : '#f87171' }}>
-            {m.collisions || 0}
+      <div className="checks">
+        {CHECKS.map(({ key, label }) => {
+          const v = m[key] ?? 0;
+          return (
+            <div key={key} className={`check ${v === 0 ? 'ok' : 'bad'}`}>
+              <span className="check-val">{v}</span>
+              <span className="check-lbl">{label}</span>
+            </div>
+          );
+        })}
+        <div className={`check ${met === total ? 'ok' : 'bad'}`}>
+          <span className="check-val">
+            {met}/{total}
           </span>
-          <span className="metric-lbl">Collisions</span>
-        </div>
-        <div className="metric-box">
-          <span className="metric-val" style={{ color: (m.boundary_violations || 0) === 0 ? '#4ade80' : '#f87171' }}>
-            {m.boundary_violations || 0}
-          </span>
-          <span className="metric-lbl">Out of Bounds</span>
-        </div>
-        <div className="metric-box">
-          <span className="metric-val" style={{ color: (m.opening_blocks || 0) === 0 ? '#4ade80' : '#f87171' }}>
-            {m.opening_blocks || 0}
-          </span>
-          <span className="metric-lbl">Door/Win Blocks</span>
-        </div>
-        <div className="metric-box">
-          <span className="metric-val" style={{ color: (m.clearance_violations || 0) === 0 ? '#4ade80' : '#f87171' }}>
-            {m.clearance_violations || 0}
-          </span>
-          <span className="metric-lbl">Clearance Clashes</span>
-        </div>
-        <div className="metric-box">
-          <span className="metric-val" style={{ color: (m.support_violations || 0) === 0 ? '#4ade80' : '#f87171' }}>
-            {m.support_violations || 0}
-          </span>
-          <span className="metric-lbl">Support Issues</span>
-        </div>
-        <div className="metric-box">
-          <span className="metric-val" style={{ color: '#38bdf8' }}>
-            {m.constraints_satisfied || 0}/{m.constraints_total || 0}
-          </span>
-          <span className="metric-lbl">Constraints Met</span>
+          <span className="check-lbl">Constraints</span>
         </div>
       </div>
 
-      {/* Constraints Breakdown */}
-      {finalReport.constraint_results.length > 0 && (
-        <div className="constraints-section">
-          <h5 className="sub-heading">Spatial Requirements & Relations:</h5>
-          <div className="constraint-list">
-            {finalReport.constraint_results.map((c, i) => (
-              <div key={`cr-${i}`} className={`constraint-item ${c.satisfied ? 'c-pass' : 'c-fail'}`}>
-                <span className="c-status">{c.satisfied ? '✓' : '✗'}</span>
-                <span className="c-code">{c.constraint}</span>
-                <span className="c-detail">{c.detail}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Violations List (if any remain) */}
       {finalReport.violations.length > 0 && (
-        <div className="violations-section">
-          <h5 className="sub-heading" style={{ color: '#f87171' }}>Active Violations:</h5>
-          <ul className="violations-list">
+        <section className="verif-section">
+          <div className="section-head">
+            <h4 className="danger">
+              <Icon name="alert" size={16} /> Remaining violations
+            </h4>
+          </div>
+          <ul className="rows">
             {finalReport.violations.map((v, i) => (
-              <li key={`v-${i}`} className="violation-item">
+              <li key={`v-${i}`} className="row bad">
                 <span className={`sev sev-${v.severity}`}>{v.severity}</span>
-                <span className="v-kind">[{v.kind}]</span> {v.message}
-                {v.suggestion && <div className="v-suggestion">→ {v.suggestion}</div>}
+                <span className="row-main">
+                  {v.message}
+                  {v.suggestion && <span className="row-detail">Suggested: {v.suggestion}</span>}
+                </span>
               </li>
             ))}
           </ul>
-        </div>
+        </section>
+      )}
+
+      {finalReport.constraint_results.length > 0 && (
+        <section className="verif-section">
+          <div className="section-head">
+            <h4>
+              <Icon name="target" size={16} /> Requirements
+            </h4>
+          </div>
+          <ul className="rows">
+            {finalReport.constraint_results.map((c, i) => {
+              const [kind, args] = splitConstraint(c.constraint);
+              return (
+                <li key={`cr-${i}`} className={`row ${c.satisfied ? 'ok' : 'bad'}`}>
+                  <span className="row-icon">
+                    <Icon name={c.satisfied ? 'check' : 'x'} size={14} />
+                  </span>
+                  <span className="row-main">
+                    <span className="row-kind">{kind}</span> {args}
+                  </span>
+                  <span className="row-aside">{c.detail}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       )}
 
       {semantic && <SemanticSection report={semantic} />}
