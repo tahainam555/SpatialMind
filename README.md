@@ -119,15 +119,12 @@ cd backend; .\.venv\Scripts\python.exe scripts\live_gemini_check.py
 
 ## 🖥️ Interface
 
-The Jade Studio opens on a cover with an axonometric room preview. Choose **Enter studio** or **Start guided demo**. In the studio, **Style** changes the theme, layout, typography, grid, spacing and playground materials.
+The studio opens on a cover with an axonometric preview. Choose **Enter the studio** or **Explore a guided demo**.
 
-1. **Playground.** Move the desk to create an overlap, repair the placement and inspect the recorded pose.
-2. **Compose.** Enter a prompt or select a preset in **Scene settings**. The settings include fault injection, room dimensions, refinement loops, the semantic check and a reference photo.
-3. **Plan & verification.** Inspect the 2D plan, clearances, geometric checks, violations and semantic verdicts.
-4. **3D scene.** Orbit the generated layout, switch between retrieved meshes and boxes, and see Blender renders when configured.
-5. **Retrieved assets.** View the source, thumbnail, dimensions, scale and placement of each selected asset.
-6. **Scene spec, spatial memory and payload.** Inspect and copy the structured data. Spatial memory also shows the pipeline steps, controller trace and event log.
-7. **Evaluation.** Run the benchmark and inspect the comparison and per-prompt tables.
+1. **Explore.** Orbit the interactive bedroom, switch to the 2D plan, show relationships, or compare collision and repaired placements. Open **Spatial playground** to move the desk and record rejected poses.
+2. **Generate.** Enter a room brief in the dock. The sparkle button opens **Scene settings** with a room brief, presets, dimensions, fault injection, refinement loops, semantic checks, and reference photos.
+3. **Review.** Switch between 2D and 3D on the canvas. Open the full-page **Inspect** workspace for verification, retrieved assets, scene specification, spatial memory and traces, construction payload, and evaluation. The 3D viewer shows Blender output when configured.
+4. **Appearance.** Change theme, layout, typography, canvas pattern, spacing, or materials.
 
 ---
 

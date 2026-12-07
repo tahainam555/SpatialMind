@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import './App.css';
 import './SpatialIdentity.css';
 import './Canvas.css';
+import './Studio.css';
+import './SampleScene.css';
 import { SpatialLab } from './components/SpatialLab';
 import { GuidedTour } from './components/GuidedTour';
 import { AssetsPanel } from './components/AssetsPanel';
@@ -13,6 +15,7 @@ import type { GenerationResult, HealthInfo } from './types';
 
 // three.js is large: load the 3D viewer only when its tab is opened.
 const Viewer3D = lazy(() => import('./components/Viewer3D').then((m) => ({ default: m.Viewer3D })));
+const SampleRoom = lazy(() => import('./components/sample/isometric-view').then((m) => ({ default: m.IsometricView })));
 
 type Tab = 'visual' | '3d' | 'assets' | 'spec' | 'memory' | 'payload' | 'eval';
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -30,6 +33,8 @@ const errorText = (detail: unknown, status: number): string => {
 
 export function App() {
   const [page, setPage] = useState<'cover' | 'studio'>('cover');
+  const [pageTransition, setPageTransition] = useState<'cover-out' | 'studio-out' | null>(null);
+  const [coverSelected, setCoverSelected] = useState<string | null>('bed');
   const [theme, setTheme] = useState(() => localStorage.getItem('sm-theme') || 'light');
   const [layout, setLayout] = useState(() => localStorage.getItem('sm-canvas-layout') || 'orbit');
   const [typeface, setTypeface] = useState(() => localStorage.getItem('sm-type') || 'modern');
@@ -157,12 +162,38 @@ export function App() {
     { id: 'eval', label: 'Evaluation', needsResult: false },
   ];
 
-  const startGuide = () => {
-    setPage('studio');
+  const enterStudio = (afterEnter?: () => void) => {
+    if (page !== 'cover' || pageTransition) return;
+    setPageTransition('cover-out');
+    const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 260;
+    window.setTimeout(() => {
+      setPage('studio');
+      setPageTransition(null);
+      afterEnter?.();
+    }, duration);
+  };
+
+  const returnToCover = () => {
+    if (page !== 'studio' || pageTransition) return;
+    setPageTransition('studio-out');
+    setTour(-1);
+    const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 260;
+    setTimeout(() => {
+      setPage('cover');
+      setPageTransition(null);
+    }, duration);
+  };
+
+  const activateGuide = () => {
     setPlayground(true);
     setSettings(false);
     setAppearance(false);
     setTour(0);
+  };
+
+  const startGuide = () => {
+    if (page === 'cover') enterStudio(activateGuide);
+    else activateGuide();
   };
 
   const styleFields = [
@@ -187,11 +218,10 @@ export function App() {
 
   return (
     <div className={`app-container layout-${layout} type-${typeface}`}
-      data-page={page} data-backdrop={backdrop} data-density={density} data-materials={materials}>
+      data-page={page} data-transition={pageTransition ?? undefined}
+      data-backdrop={backdrop} data-density={density} data-materials={materials}>
       <header className="navbar">
-        <button className="nav-brand" aria-label="SpatialMind cover" onClick={() => {
-          setPage('cover'); setTour(-1); setSettings(false); setAppearance(false);
-        }}>
+        <button className="nav-brand" aria-label="SpatialMind cover" onClick={returnToCover} disabled={!!pageTransition}>
           <span className="brand-logo">{brandMark}</span>
           <span className="brand-title">SpatialMind</span>
         </button>
@@ -209,29 +239,52 @@ export function App() {
             </span>
           </>}
         </div>}
-        {page === 'cover' && <button className="cover-link" onClick={() => setPage('studio')}>Open studio</button>}
+        {page === 'cover' && <button className="cover-link" onClick={() => enterStudio()} disabled={!!pageTransition}>Open studio</button>}
       </header>
 
-      {page === 'cover' && <main className="cover-page">
+      {page === 'cover' && <main className="cover-page" data-exiting={pageTransition === 'cover-out' ? 'true' : undefined}>
         <div className="cover-copy">
-          <p className="eyebrow">INDOOR 3D SCENE GENERATION</p>
+          <p className="eyebrow"><span className="cover-live-dot" /> INDOOR 3D SCENE GENERATION</p>
           <h1>Space,<br /><em>understood.</em></h1>
           <p>Describe a room in your own words. SpatialMind turns it into a 3D scene, checks for collisions, and remembers rejected placements as it refines the layout.</p>
+          <div className="cover-highlights">
+            <div><span className="cover-highlight-icon">01</span><span><strong>Spatial memory</strong><small>Learn from rejected placements</small></span></div>
+            <div><span className="cover-highlight-icon">02</span><span><strong>Verified layouts</strong><small>Check clearances and collisions</small></span></div>
+            <div><span className="cover-highlight-icon">03</span><span><strong>Agentic workflow</strong><small>Plan, build, verify, refine</small></span></div>
+          </div>
           <div className="cover-actions">
-            <button className="primary-cta" onClick={() => setPage('studio')}>Enter studio</button>
-            <button className="cover-link" onClick={startGuide}>Start guided demo</button>
+            <button className="primary-cta" onClick={() => enterStudio()} disabled={!!pageTransition}>Enter studio <span aria-hidden="true">→</span></button>
+            <button className="cover-link" onClick={startGuide} disabled={!!pageTransition}>Start guided demo</button>
           </div>
         </div>
         <figure className="cover-preview">
-          <SpatialLab preview />
-          <figcaption><span>Axonometric room preview</span><span>6 × 4 m</span></figcaption>
+          <div className="cover-preview-head">
+            <span><span className="cover-preview-mark">◇</span> LIVE ROOM STUDY</span>
+            <span className="cover-room-size">4 × 4 m</span>
+          </div>
+          <div className="cover-room-shell studio-shell">
+            <div className="studio-stage cover-room-stage" data-mode="sample">
+              <div className="studio-room sample-components">
+                <Suspense fallback={<div className="cover-room-loading">Preparing the room study…</div>}>
+                  <SampleRoom failed={false} relations={false} selected={coverSelected} onSelect={setCoverSelected} materials={materials} />
+                </Suspense>
+              </div>
+            </div>
+          </div>
+          <figcaption><span><span className="cover-check">✓</span> Bed, desk and wardrobe</span><span>Explore the room</span></figcaption>
         </figure>
+        <div className="cover-workflow">
+          <div className="cover-workflow-intro"><span className="eyebrow">FROM WORDS TO A ROOM</span><span>One connected spatial reasoning loop</span></div>
+          <div className="cover-workflow-steps" aria-label="SpatialMind workflow">
+            <div><span>01</span>Understand</div><i>→</i><div><span>02</span>Plan</div><i>→</i><div><span>03</span>Build</div><i>→</i><div><span>04</span>Verify</div><i>→</i><div><span>05</span>Refine</div>
+          </div>
+        </div>
       </main>}
 
       <main className="canvas-workspace" hidden={page !== 'studio'} onKeyDown={event => {
         if (event.key === 'Escape') { setSettings(false); setAppearance(false); }
-      }}>
-        <div className="canvas-title">
+      }} data-exiting={pageTransition === 'studio-out' ? 'true' : undefined}>
+        <div className="canvas-title" key={`title-${showLab ? 'playground' : activeTab}`}>
           <h2>{showLab ? 'Spatial playground' : tabs.find(tab => tab.id === activeTab)?.label}</h2>
           <p>{showLab ? 'Move the desk, test for overlaps, and repair its position.' : activeTab !== 'eval' && result ? `${placedObjects.length} objects · ${result.final_report.violations.length} violations` : 'Compare pipeline configurations.'}</p>
         </div>
@@ -399,7 +452,7 @@ export function App() {
 
           </div>
         </section>
-        <section key={showLab ? 'playground' : activeTab} className={`canvas-scene${showLab ? ' is-lab' : ''}`} aria-label="Studio content">
+        <section key={`scene-${showLab ? 'playground' : activeTab}`} className={`canvas-scene${showLab ? ' is-lab' : ''}`} aria-label="Studio content">
           <div className="results-flow">
             {!playground && activeTab === 'eval' && <EvaluationPanel />}
 
