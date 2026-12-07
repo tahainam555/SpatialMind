@@ -34,6 +34,7 @@ EXAMPLES = [
     "lamp on the desk and two bookshelves.",
 ]
 
+ASSET_FILE_KINDS = {"model": "model_path", "texture": "texture_path", "thumbnail": "thumbnail_path"}
 RENDER_FILES = frozenset({"topdown.png", "perspective.png", "scene.blend", "scene.json"})
 
 
@@ -123,7 +124,36 @@ def create_app(static_dir: str | None = None) -> FastAPI:
     @app.get("/api/assets")
     def assets(pipeline: Pipeline = Depends(get_pipeline)) -> dict[str, object]:
         lib = pipeline.library
-        return {"external_by_category": lib.stats(), "total": len(lib.assets)}
+        return {
+            "external_by_category": lib.stats(),
+            "sources": lib.sources(),
+            "total": len(lib.assets),
+            "assets": [
+                {
+                    "asset_id": a.asset_id,
+                    "category": a.category,
+                    "source": a.source,
+                    "style": a.style,
+                    "material": a.material,
+                    "dimensions": [a.width, a.depth, a.height],
+                    "has_mesh": a.has_mesh,
+                    "has_thumbnail": bool(a.thumbnail_path),
+                }
+                for a in lib.external()
+            ],
+        }
+
+    @app.get("/api/asset-files/{kind}/{asset_id:path}")
+    def asset_file(
+        kind: str, asset_id: str, pipeline: Pipeline = Depends(get_pipeline)
+    ) -> FileResponse:
+        """Mesh, texture or preview of a library asset (only paths listed in a manifest)."""
+        asset = pipeline.library.get(asset_id)
+        attr = ASSET_FILE_KINDS.get(kind)
+        path = getattr(asset, attr, None) if asset is not None and attr else None
+        if not path or not Path(path).is_file():
+            raise HTTPException(status_code=404, detail="not found")
+        return FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
 
     @app.get("/api/examples")
     def examples() -> list[str]:

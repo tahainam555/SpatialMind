@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 import spatialmind.evaluation as evaluation
 import spatialmind.main as main_module
+from spatialmind import __version__
 from spatialmind.agents.blender_runner import BlenderRunner
 from spatialmind.agents.llm import MockProvider
 from spatialmind.controller.pipeline import Pipeline
@@ -88,7 +89,7 @@ def client(tmp_path: Path) -> TestClient:
 
 def test_health_reports_capabilities(client: TestClient) -> None:
     body = client.get("/api/health").json()
-    assert body["status"] == "ok" and body["version"] == "0.2.0"
+    assert body["status"] == "ok" and body["version"] == __version__
     assert body["vision"] is False and body["blender"] is False
 
 

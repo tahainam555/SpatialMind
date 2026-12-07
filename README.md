@@ -1,7 +1,7 @@
 # SpatialMind
 
 **Agentic Vision-Language Model with Spatial Memory for Indoor 3D Scene Generation**
-*Final Year Project (Development Track) — v0.2.0, FYP-2 Iteration 2*
+*Final Year Project (Development Track) — v0.3.0, FYP-2 Iteration 2*
 
 ---
 
@@ -37,6 +37,7 @@ cannot send the refinement loop into oscillation.
 cd frontend; npm.cmd ci; npm.cmd run build; cd ..
 cd backend
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m spatialmind.sample_assets   # demo furniture meshes (once)
 .\.venv\Scripts\python.exe -m uvicorn spatialmind.main:app --port 8000
 ```
 
@@ -61,21 +62,26 @@ Open **http://localhost:5173**.
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | Gemini credentials / model (vision is used for reference photos and semantic verification) |
 | `BLENDER_PATH` | Blender executable. Empty = skip the Blender build (the browser 3D preview still works) |
 | `BLENDER_TIMEOUT_S`, `RENDER_DIR` | Blender run limit and output folder |
-| `ASSET_MANIFEST` | Manifest of a local 3D-FUTURE subset (see below). Empty = procedural box assets |
+| `ASSET_MANIFEST` | Comma-separated asset manifests. The default finds an indexed 3D-FUTURE subset and the demo pack automatically; see [docs/ASSETS.md](docs/ASSETS.md) |
 
 Keep keys in `.env` only; `.env` is git-ignored. The test suite pins itself to offline settings
 (`tests/conftest.py`), so a local `.env` never makes tests call paid APIs.
 
-### Blender and 3D-FUTURE (Agent 3)
+### Furniture assets and Blender (Agent 3)
+
+The 3D view shows real meshes from up to three sources, best first: an indexed **3D-FUTURE**
+subset, the generated **demo pack**, and procedural boxes. 3D-FUTURE is licensed by application,
+so you download it yourself; the indexer then reads the zip directly and copies a small
+style-diverse subset into `assets/`. Full steps are in [docs/ASSETS.md](docs/ASSETS.md).
 
 ```powershell
-# 1. Index a local 3D-FUTURE download into a controlled subset (5 assets per category by default)
-.\.venv\Scripts\python.exe -m spatialmind.asset_indexer --root D:\3D-FUTURE-model --out assets\manifest.json
-# 2. Point the server at it and at Blender
-$env:ASSET_MANIFEST="assets\manifest.json"; $env:BLENDER_PATH="C:\Program Files\Blender Foundation\Blender 4.2\blender.exe"
+cd backend
+.\.venv\Scripts\python.exe -m spatialmind.sample_assets                                  # demo pack
+.\.venv\Scripts\python.exe -m spatialmind.asset_indexer --root D:\3D-FUTURE-model.zip    # real data
+$env:BLENDER_PATH="C:\Program Files\Blender Foundation\Blender 4.2\blender.exe"         # optional
 ```
 
-Each final scene is then built in Blender: assets are imported, scaled to the planned size, placed
+With `BLENDER_PATH` set, each final scene is also built in Blender: assets are imported, scaled to the planned size, placed
 and rotated, and walls are cut for doors and windows. Top-down and perspective renders are
 shown in the **3D Scene** tab, `scene.blend` is saved under `RENDER_DIR/<run_id>/`, and
 Blender's measured bounding boxes are compared with the verified plan.
@@ -112,12 +118,16 @@ cd backend; .\.venv\Scripts\python.exe scripts\live_gemini_check.py
 
 ## 🖥️ Interface
 
-1. **Presets and free text**, with optional room-size overrides and an optional **reference photo** (used only for room type, furniture and style cues).
-2. **2D plan.** Walls, door swing arcs and keep-clear zones, windows, front-facing arrows, items resting on furniture, and a hover inspector showing pose, size, support and the real clearance zone.
-3. **3D scene.** An orbitable three.js preview of the exact payload Blender consumes, plus Blender renders when configured.
-4. **Verification.** Geometric metrics, relation results, and violations with severity and suggested fix. The semantic (VLM) verdicts are shown next to the geometric ones, together with the image the VLM saw.
-5. **Trace.** Every state-machine step with timing, including fault injection, minimal repair, the semantic check and the render.
-6. **Evaluation tab.** Runs the benchmark and shows the comparison table.
+A light, presentation-friendly layout with two pages, **Studio** and **Evaluation**.
+
+1. **Compose.** Free text or one of the examples, a *Demonstrate self-repair* switch (fault injection), and options for refinement loops, room size, the semantic check and a **reference photo** (used only for room type, furniture and style cues).
+2. **Result summary.** Verdict, score, objects placed, requirements met, violations before and after repair, refinement count and time, plus a five-step pipeline stepper (Understand → Plan → Construct → Verify → Refine).
+3. **Layout & verification.** 2D plan with walls, door swing and keep-clear zones, windows, front arrows, items resting on furniture and a hover inspector. Beside it, the geometric checks, every requirement, remaining violations with severity and suggested fix, and the semantic (VLM) verdicts.
+4. **3D scene.** An orbitable three.js preview of the exact payload Blender consumes, with the **retrieved furniture meshes** (or boxes), plus Blender renders when configured.
+5. **Assets.** The asset chosen for each object, with thumbnail, source (3D-FUTURE, demo pack or procedural), size and scale.
+6. **Trace & memory.** Every state-machine step with timing, and the spatial-memory event log.
+7. **Data.** The contracts between agents (scene spec, spatial memory, construction payload) with copy.
+8. **Evaluation.** Runs the benchmark: headline numbers, a visual system comparison and per-prompt tables.
 
 ---
 

@@ -112,7 +112,8 @@ def fake_dataset(root: Path) -> Path:
 def test_indexer_builds_a_style_diverse_subset(tmp_path: Path) -> None:
     manifest = build_manifest(tmp_path, fake_dataset(tmp_path), per_category=2)
     beds = [a for a in manifest.assets if a.category == "bed"]
-    assert len(beds) == 2 and {b.style for b in beds} == {"Classic", "Modern"}
+    assert len(beds) == 2 and {b.style for b in beds} == {"Modern", "Classic"}
+    assert all(b.model_path and b.model_path.endswith("raw_model.obj") for b in beds)
     night = next(a for a in manifest.assets if a.category == "nightstand")
     assert (night.width, night.depth, night.height) == (0.5, 0.4, 0.6)
     assert night.texture_path and night.source == "3d-future"
@@ -128,7 +129,8 @@ def test_indexer_helpers_and_cli(tmp_path: Path) -> None:
     fake_dataset(tmp_path)
     out = tmp_path / "out" / "manifest.json"
     assert main(["--root", str(tmp_path), "--out", str(out)]) == 0
-    assert load_library(str(out)).stats()["bed"] == 3
+    # b3 only ships normalized_model.obj, which is unit-scaled and therefore never indexed
+    assert load_library(str(out)).stats()["bed"] == 2
 
 
 # -- Blender script helpers -------------------------------------------------------------
