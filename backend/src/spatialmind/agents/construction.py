@@ -42,6 +42,7 @@ def construct_scene(
                 "asset_source": match.asset.source,
                 "model_path": match.asset.model_path,
                 "texture_path": match.asset.texture_path,
+                "thumbnail_path": match.asset.thumbnail_path,
                 "scale": list(match.scale),
                 "location": [obj.x, obj.y, obj.elevation],
                 "rotation_z_deg": obj.rotation,
