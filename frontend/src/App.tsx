@@ -1,9 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import './App.css';
-import { prettyCategory } from './colors';
+import './SpatialIdentity.css';
+import './Canvas.css';
+import { SpatialLab } from './components/SpatialLab';
+import { GuidedTour } from './components/GuidedTour';
 import { AssetsPanel } from './components/AssetsPanel';
 import { EvaluationPanel } from './components/EvaluationPanel';
-import { Icon, type IconName } from './components/Icon';
 import { SceneViewer } from './components/SceneViewer';
 import { PipelineStepper, TraceTimeline } from './components/TraceTimeline';
 import { VerificationPanel } from './components/VerificationPanel';
@@ -12,27 +14,8 @@ import type { GenerationResult, HealthInfo } from './types';
 // three.js is large: load the 3D viewer only when its tab is opened.
 const Viewer3D = lazy(() => import('./components/Viewer3D').then((m) => ({ default: m.Viewer3D })));
 
-type Page = 'studio' | 'evaluation';
-type Tab = 'layout' | '3d' | 'assets' | 'trace' | 'data';
-type DataView = 'spec' | 'memory' | 'payload';
+type Tab = 'visual' | '3d' | 'assets' | 'spec' | 'memory' | 'payload' | 'eval';
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
-
-const TABS: Array<{ id: Tab; label: string; icon: IconName }> = [
-  { id: 'layout', label: 'Layout & verification', icon: 'layout' },
-  { id: '3d', label: '3D scene', icon: 'cube' },
-  { id: 'assets', label: 'Assets', icon: 'box' },
-  { id: 'trace', label: 'Trace & memory', icon: 'list' },
-  { id: 'data', label: 'Data', icon: 'code' },
-];
-
-const PIPELINE: Array<{ icon: IconName; agent: string; title: string; text: string }> = [
-  { icon: 'brain', agent: 'Agent 1', title: 'Understand', text: 'LLM turns the description into a validated scene spec: objects, room and relations.' },
-  { icon: 'layout', agent: 'Agent 2', title: 'Plan', text: 'Places furniture with persistent spatial memory: candidate poses scored against every rule.' },
-  { icon: 'cube', agent: 'Agent 3', title: 'Construct', text: 'Retrieves a 3D asset per object and builds the scene (browser preview or Blender).' },
-  { icon: 'shield', agent: 'Agent 4', title: 'Verify', text: 'Checks collisions, bounds, clearance, doors, support and relations, plus a VLM check.' },
-];
-
-const LOADING_STEPS = ['Understanding the description', 'Planning with spatial memory', 'Constructing the scene', 'Verifying and refining'];
 
 /** FastAPI returns `detail` as a string, or as a list of validation errors. */
 const errorText = (detail: unknown, status: number): string => {
@@ -45,16 +28,35 @@ const errorText = (detail: unknown, status: number): string => {
   return `Server error (${status})`;
 };
 
-const roomLabel = (text: string): string => {
-  const t = text.toLowerCase();
-  if (t.includes('living room')) return 'Living room';
-  if (t.includes('office')) return 'Home office';
-  if (t.includes('bedroom')) return 'Bedroom';
-  return 'Study';
-};
-
 export function App() {
-  const [page, setPage] = useState<Page>('studio');
+  const [page, setPage] = useState<'cover' | 'studio'>('cover');
+  const [theme, setTheme] = useState(() => localStorage.getItem('sm-theme') || 'light');
+  const [layout, setLayout] = useState(() => localStorage.getItem('sm-canvas-layout') || 'orbit');
+  const [typeface, setTypeface] = useState(() => localStorage.getItem('sm-type') || 'modern');
+  const [backdrop, setBackdrop] = useState(() => localStorage.getItem('sm-backdrop') || 'dots');
+  const [density, setDensity] = useState(() => localStorage.getItem('sm-density') || 'standard');
+  const [materials, setMaterials] = useState(() => localStorage.getItem('sm-materials') || 'natural');
+  const [tour, setTour] = useState(-1);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    Object.entries({
+      'sm-theme': theme, 'sm-canvas-layout': layout, 'sm-type': typeface,
+      'sm-backdrop': backdrop, 'sm-density': density, 'sm-materials': materials,
+    }).forEach(([key, value]) => localStorage.setItem(key, value));
+  }, [theme, layout, typeface, backdrop, density, materials]);
+
+  const resetStyle = () => {
+    setTheme('light');
+    setLayout('orbit');
+    setTypeface('modern');
+    setBackdrop('dots');
+    setDensity('standard');
+    setMaterials('natural');
+  };
+  const [settings,setSettings]=useState(false);
+  const [appearance,setAppearance]=useState(false);
+  const [playground,setPlayground]=useState(false);
   const [prompt, setPrompt] = useState<string>(
     'Create a bedroom with a bed, desk and wardrobe, with the desk near the window and enough space for movement.'
   );
@@ -63,14 +65,12 @@ export function App() {
   const [roomDepth, setRoomDepth] = useState<number | undefined>(undefined);
   const [injectFault, setInjectFault] = useState<boolean>(false);
   const [maxIterations, setMaxIterations] = useState<number>(3);
+  const [copiedTab, setCopiedTab] = useState<Tab | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
-  const [loadingStep, setLoadingStep] = useState<number>(0);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<GenerationResult | null>(null);
   const [health, setHealth] = useState<HealthInfo | null>(null);
-  const [activeTab, setActiveTab] = useState<Tab>('layout');
-  const [dataView, setDataView] = useState<DataView>('spec');
-  const [copied, setCopied] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<Tab>('visual');
   const [semanticCheck, setSemanticCheck] = useState<boolean>(true);
   const [referenceImage, setReferenceImage] = useState<{ name: string; url: string } | null>(null);
 
@@ -89,6 +89,7 @@ export function App() {
     reader.readAsDataURL(file);
   };
 
+  // Load initial health info and examples from API
   useEffect(() => {
     fetch('/api/health')
       .then((res) => res.json())
@@ -101,20 +102,11 @@ export function App() {
       .catch(() => {});
   }, []);
 
-  // Animate the loading stepper while a request is in flight.
-  useEffect(() => {
-    if (!loading) return;
-    const timer = window.setInterval(() => setLoadingStep((s) => Math.min(s + 1, LOADING_STEPS.length - 1)), 450);
-    return () => window.clearInterval(timer);
-  }, [loading]);
-
   const handleGenerate = async (customPrompt?: string) => {
     const textToRun = (customPrompt || prompt).trim();
-    if (!textToRun) return;
+    if (!textToRun || loading) return;
 
-    setPage('studio');
     setLoading(true);
-    setLoadingStep(0);
     setError(null);
 
     try {
@@ -139,6 +131,8 @@ export function App() {
 
       const data: GenerationResult = await res.json();
       setResult(data);
+      setCopiedTab(null);
+      setActiveTab('3d'); setPlayground(false); setSettings(false);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unknown generation error');
     } finally {
@@ -146,417 +140,330 @@ export function App() {
     }
   };
 
-  const runExample = (ex: string) => {
-    setPrompt(ex);
-    void handleGenerate(ex);
-  };
-
-  const copyData = (text: string) => {
-    void navigator.clipboard?.writeText(text).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1200);
-    });
-  };
-
+  // Convert memory objects dictionary to list for the visualizer
   const placedObjects = result ? Object.values(result.memory.objects) : [];
   const clearances: Record<string, number> = result
     ? Object.fromEntries(result.scene.objects.map((o) => [o.id, o.front_clearance ?? 0]))
     : {};
   const violatingIds = result ? [...new Set(result.final_report.violations.flatMap((v) => v.objects))] : [];
-  const online = health?.status === 'ok';
-  const metrics = result?.final_report.metrics ?? {};
-  const requested = result ? result.spec.objects.reduce((n, o) => n + (o.quantity ?? 1), 0) : 0;
-  const dataJson = result
-    ? JSON.stringify(dataView === 'spec' ? result.spec : dataView === 'memory' ? result.memory : result.scene, null, 2)
-    : '';
+
+  const tabs: Array<{ id: Tab; label: string; needsResult: boolean }> = [
+    { id: 'visual', label: 'Plan & verification', needsResult: true },
+    { id: '3d', label: '3D scene', needsResult: true },
+    { id: 'assets', label: 'Retrieved assets', needsResult: true },
+    { id: 'spec', label: 'Scene spec', needsResult: true },
+    { id: 'memory', label: 'Spatial memory', needsResult: true },
+    { id: 'payload', label: 'Payload', needsResult: true },
+    { id: 'eval', label: 'Evaluation', needsResult: false },
+  ];
+
+  const startGuide = () => {
+    setPage('studio');
+    setPlayground(true);
+    setSettings(false);
+    setAppearance(false);
+    setTour(0);
+  };
+
+  const styleFields = [
+    { label: 'Theme', value: theme, change: setTheme, options: [['light', 'Jade'], ['dark', 'Night'], ['paper', 'Parchment'], ['slate', 'Slate'], ['contrast', 'High contrast']] },
+    { label: 'Layout', value: layout, change: setLayout, options: [['orbit', 'Orbital'], ['blueprint', 'Blueprint sidebar'], ['focus', 'Immersive dock'], ['right', 'Right sidebar']] },
+    { label: 'Typography', value: typeface, change: setTypeface, options: [['modern', 'Modern sans'], ['editorial', 'Editorial serif'], ['technical', 'Technical mono'], ['humanist', 'Humanist sans']] },
+    { label: 'Canvas pattern', value: backdrop, change: setBackdrop, options: [['dots', 'Dots'], ['grid', 'Grid'], ['plain', 'Plain']] },
+    { label: 'Spacing', value: density, change: setDensity, options: [['standard', 'Standard'], ['compact', 'Compact']] },
+    { label: 'Playground materials', value: materials, change: setMaterials, options: [['natural', 'Jade & oak'], ['clay', 'Clay & sand'], ['cool', 'Indigo & ice']] },
+  ];
+
+  const brandMark = <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 3 36 12 36 28 20 37 4 28 4 12Z M4 12 20 21 36 12 M20 21V37 M12 16 28 7" fill="none" stroke="currentColor" strokeWidth="2"/></svg>;
+  const dataSection = result && {
+    spec: { title: 'Structured scene specification', value: result.spec },
+    memory: { title: 'Persistent spatial memory', value: result.memory },
+    payload: { title: `Construction payload · ${result.scene.format}`, value: result.scene },
+  };
+  const data = dataSection && (activeTab === 'spec' || activeTab === 'memory' || activeTab === 'payload')
+    ? dataSection[activeTab] : null;
+  const dataJson = data && { title: data.title, text: JSON.stringify(data.value, null, 2) };
+  const showLab = playground || (!result && activeTab !== 'eval');
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-mark">
-            <Icon name="cube" size={20} />
-          </div>
-          <div>
-            <div className="brand-name">SpatialMind</div>
-            <div className="brand-tag">Agentic indoor 3D scene generation with spatial memory</div>
-          </div>
-        </div>
-
-        <nav className="seg nav" aria-label="Pages">
-          <button type="button" className={page === 'studio' ? 'active' : ''} onClick={() => setPage('studio')}>
-            <Icon name="sparkle" size={16} /> Studio
-          </button>
-          <button type="button" className={page === 'evaluation' ? 'active' : ''} onClick={() => setPage('evaluation')}>
-            <Icon name="chart" size={16} /> Evaluation
-          </button>
-        </nav>
-
-        <div className="status">
-          <span className={`status-dot ${online ? 'ok' : 'bad'}`} title={health?.degraded ?? undefined}>
-            {online ? 'API online' : health ? 'API offline' : 'Connecting…'}
+    <div className={`app-container layout-${layout} type-${typeface}`}
+      data-page={page} data-backdrop={backdrop} data-density={density} data-materials={materials}>
+      <header className="navbar">
+        <button className="nav-brand" aria-label="SpatialMind cover" onClick={() => {
+          setPage('cover'); setTour(-1); setSettings(false); setAppearance(false);
+        }}>
+          <span className="brand-logo">{brandMark}</span>
+          <span className="brand-title">SpatialMind</span>
+        </button>
+        {page === 'studio' && <div className="nav-badges">
+          <span className={`badge ${health?.status === 'ok' ? 'badge-online' : 'badge-offline'}`}>
+            ● {health?.status === 'ok' ? 'API online' : health ? 'API offline' : 'Connecting'}
           </span>
-          {health && online && (
-            <>
-              <span className="status-item" title="Language model used by Agent 1">
-                <Icon name="brain" size={14} /> {health.provider === 'mock' ? 'Offline parser' : health.provider}
-                {health.vision ? ' + vision' : ''}
-              </span>
-              <span className="status-item" title="Indexed furniture meshes">
-                <Icon name="box" size={14} /> {health.assets ?? 0} meshes
-              </span>
-              <span className={`status-item ${health.blender ? '' : 'off'}`} title="Blender construction and rendering">
-                <Icon name="film" size={14} /> Blender {health.blender ? 'on' : 'off'}
-              </span>
-            </>
-          )}
-          <span className="version">v{health?.version ?? '0.3.0'}</span>
-        </div>
+          {health?.status === 'ok' && <>
+            <span className="badge badge-provider" title={health.degraded ?? undefined}>
+              {health.provider.toUpperCase()}{health.vision ? ' + vision' : ''}
+            </span>
+            {health.assets !== undefined && <span className="badge badge-muted">{health.assets} assets</span>}
+            <span className={`badge ${health.blender ? 'badge-online' : 'badge-muted'}`}>
+              Blender {health.blender ? 'on' : 'off'}
+            </span>
+          </>}
+        </div>}
+        {page === 'cover' && <button className="cover-link" onClick={() => setPage('studio')}>Open studio</button>}
       </header>
 
-      {page === 'evaluation' ? (
-        <main className="page">
-          <EvaluationPanel />
-        </main>
-      ) : (
-        <main className="studio">
-          {/* Compose */}
-          <aside className="compose">
-            <div className="card compose-card">
-              <label className="field-label" htmlFor="prompt">
-                Describe the room
-              </label>
-              <textarea
-                id="prompt"
-                className="prompt"
-                rows={5}
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void handleGenerate();
-                }}
-                placeholder="e.g. A bedroom with a double bed against the north wall, two nightstands beside the bed…"
-              />
-              <div className="prompt-foot">
-                <span>Ctrl + Enter to generate</span>
-                <span>{prompt.length}/2000</span>
-              </div>
+      {page === 'cover' && <main className="cover-page">
+        <div className="cover-copy">
+          <p className="eyebrow">INDOOR 3D SCENE GENERATION</p>
+          <h1>Space,<br /><em>understood.</em></h1>
+          <p>Describe a room in your own words. SpatialMind turns it into a 3D scene, checks for collisions, and remembers rejected placements as it refines the layout.</p>
+          <div className="cover-actions">
+            <button className="primary-cta" onClick={() => setPage('studio')}>Enter studio</button>
+            <button className="cover-link" onClick={startGuide}>Start guided demo</button>
+          </div>
+        </div>
+        <figure className="cover-preview">
+          <SpatialLab preview />
+          <figcaption><span>Axonometric room preview</span><span>6 × 4 m</span></figcaption>
+        </figure>
+      </main>}
 
-              <label className="switch switch-block">
-                <input type="checkbox" checked={injectFault} onChange={(e) => setInjectFault(e.target.checked)} />
-                <span className="switch-track" />
-                <span>
-                  <strong>Demonstrate self-repair</strong>
-                  <small>Inject a collision after planning; Agent 4 must catch it and the loop must fix it.</small>
-                </span>
-              </label>
-
-              <details className="options">
-                <summary>
-                  <Icon name="sliders" size={16} /> Options
-                  <Icon name="chevron" size={14} className="chev" />
-                </summary>
-
-                <div className="option">
-                  <span className="option-label">Refinement loops</span>
-                  <div className="seg seg-sm seg-full">
-                    {[0, 1, 3, 5].map((n) => (
-                      <button key={n} type="button" className={maxIterations === n ? 'active' : ''} onClick={() => setMaxIterations(n)}>
-                        {n === 0 ? 'Off' : n}
-                      </button>
-                    ))}
-                  </div>
-                  {maxIterations === 0 && <small className="hint">Single pass: no verify → re-plan loop.</small>}
-                </div>
-
-                <div className="option">
-                  <span className="option-label">
-                    Room size
-                    {(roomWidth || roomDepth) && (
-                      <button
-                        type="button"
-                        className="link-btn"
-                        onClick={() => {
-                          setRoomWidth(undefined);
-                          setRoomDepth(undefined);
-                        }}
-                      >
-                        reset to auto
-                      </button>
-                    )}
-                  </span>
-                  <div className="range-row">
-                    <span>Width</span>
-                    <input type="range" min="3" max="7" step="0.5" value={roomWidth ?? 4} onChange={(e) => setRoomWidth(parseFloat(e.target.value))} />
-                    <b>{roomWidth ? `${roomWidth.toFixed(1)} m` : 'auto'}</b>
-                  </div>
-                  <div className="range-row">
-                    <span>Depth</span>
-                    <input type="range" min="3" max="7" step="0.5" value={roomDepth ?? 4} onChange={(e) => setRoomDepth(parseFloat(e.target.value))} />
-                    <b>{roomDepth ? `${roomDepth.toFixed(1)} m` : 'auto'}</b>
-                  </div>
-                </div>
-
-                <label className="switch switch-block">
-                  <input type="checkbox" checked={semanticCheck} onChange={(e) => setSemanticCheck(e.target.checked)} />
-                  <span className="switch-track" />
-                  <span>
-                    <strong>Semantic check</strong>
-                    <small>Render the final plan and ask the vision model whether each relation holds.</small>
-                  </span>
-                </label>
-
-                <div className="option">
-                  <span className="option-label">Reference photo</span>
-                  {referenceImage ? (
-                    <div className="image-chip">
-                      <img src={referenceImage.url} alt="Reference" />
-                      <span title={referenceImage.name}>{referenceImage.name}</span>
-                      <button type="button" className="link-btn" onClick={() => setReferenceImage(null)}>
-                        remove
-                      </button>
-                    </div>
-                  ) : (
-                    <label className="upload">
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        onChange={(e) => {
-                          handleImage(e.target.files?.[0]);
-                          e.target.value = '';
-                        }}
-                      />
-                      <Icon name="upload" size={16} /> Add a photo (optional)
-                    </label>
-                  )}
-                  <small className="hint">
-                    Style and furniture cues only{online && !health?.vision ? ' · ignored by the offline parser' : ''}.
-                  </small>
-                </div>
-              </details>
-
-              <button type="button" className="btn btn-primary btn-block btn-lg" disabled={loading || !prompt.trim()} onClick={() => void handleGenerate()}>
-                {loading ? (
-                  <>
-                    <span className="spinner" /> Generating…
-                  </>
-                ) : (
-                  <>
-                    <Icon name="sparkle" size={18} /> Generate scene
-                  </>
-                )}
-              </button>
-              {error && (
-                <div className="callout bad">
-                  <Icon name="alert" size={18} /> <span>{error}</span>
-                </div>
-              )}
-            </div>
-
+      <main className="canvas-workspace" hidden={page !== 'studio'} onKeyDown={event => {
+        if (event.key === 'Escape') { setSettings(false); setAppearance(false); }
+      }}>
+        <div className="canvas-title">
+          <h2>{showLab ? 'Spatial playground' : tabs.find(tab => tab.id === activeTab)?.label}</h2>
+          <p>{showLab ? 'Move the desk, test for overlaps, and repair its position.' : activeTab !== 'eval' && result ? `${placedObjects.length} objects · ${result.final_report.violations.length} violations` : 'Compare pipeline configurations.'}</p>
+        </div>
+        <nav className="canvas-tools" id="result-tabs" aria-label="Studio views">
+          <button className={showLab ? 'selected' : ''} onClick={() => { setPlayground(true); setActiveTab('3d'); }} aria-current={showLab ? 'page' : undefined} aria-label="Playground">◇ <span>Playground</span></button>
+          {tabs.map(t => <button key={t.id} disabled={t.needsResult && !result}
+            className={!showLab && activeTab === t.id ? 'selected' : ''}
+            aria-current={!showLab && activeTab === t.id ? 'page' : undefined}
+            onClick={() => { setPlayground(false); setActiveTab(t.id); setCopiedTab(null); }} title={t.label} aria-label={t.label}>
+            {({visual:'▱','3d':'⬡',assets:'▦',spec:'≡',memory:'◉',payload:'⌘',eval:'▥'})[t.id]} <span>{t.label}</span>
+          </button>)}
+        </nav>
+        <div className="canvas-appearance" id="appearance-controls">
+          <button onClick={() => { setAppearance(!appearance); setSettings(false); }} aria-expanded={appearance}>◈ Style</button>
+          <button onClick={startGuide}>? Guide</button>
+          {appearance && <div className="style-popover">
+            {styleFields.map(field => <label key={field.label}>{field.label}
+              <select aria-label={field.label} value={field.value} onChange={event => field.change(event.target.value)}>
+                {field.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>)}
+            <button className="style-reset" onClick={resetStyle}>Reset style</button>
+          </div>}
+        </div>
+        <section className="canvas-composer" id="prompt-panel">
+          <div className="composer-label"><span className="eyebrow">IMAGINE A SPACE</span><button onClick={()=>{setSettings(!settings);setAppearance(false);}} aria-expanded={settings}>⚙ Scene settings</button></div>
+          <div className="composer-input"><textarea className="prompt-textarea" aria-label="Room description" rows={2} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe your space…"/><button id="generate-control" className="primary-cta" disabled={loading||!prompt.trim()} onClick={()=>handleGenerate()}>{loading?'Reasoning…':'Generate'}</button></div>
+          
+          {error&&<div className="error-banner" role="alert">{error}</div>}
+          <div className="settings-popover" hidden={!settings}>
+            {/* Quick Example Presets */}
             {examples.length > 0 && (
-              <div className="card examples-card">
-                <div className="field-label">Examples</div>
-                <ul className="examples">
+              <div className="examples-wrapper">
+                <span className="examples-label">Proposal Presets:</span>
+                <div className="example-chips">
                   {examples.map((ex, i) => (
-                    <li key={`ex-${i}`}>
-                      <button type="button" className="example" disabled={loading} onClick={() => runExample(ex)} title={ex}>
-                        <span className="example-tag">{roomLabel(ex)}</span>
-                        <span className="example-text">{ex}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </aside>
-
-          {/* Results */}
-          <section className="results">
-            {loading && (
-              <div className="card loading-card">
-                <ol className="loading-steps">
-                  {LOADING_STEPS.map((s, i) => (
-                    <li key={s} className={i < loadingStep ? 'done' : i === loadingStep ? 'active' : ''}>
-                      <span className="loading-dot">{i < loadingStep ? <Icon name="check" size={12} /> : null}</span>
-                      {s}
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            )}
-
-            {!result && !loading && (
-              <div className="hero">
-                <span className="eyebrow">Final year project · closed-loop agentic pipeline</span>
-                <h1>
-                  From a sentence to a <em>verified</em> 3D room.
-                </h1>
-                <p className="hero-sub">
-                  Four agents under a deterministic controller turn a plain-English description into a furnished room that
-                  is checked for collisions, clearances and every requested relation — and repaired automatically when it
-                  is not.
-                </p>
-                <ol className="hero-pipeline">
-                  {PIPELINE.map((p) => (
-                    <li key={p.title} className="hero-step">
-                      <span className="hero-icon">
-                        <Icon name={p.icon} size={22} />
-                      </span>
-                      <span className="step-agent">{p.agent}</span>
-                      <strong>{p.title}</strong>
-                      <p>{p.text}</p>
-                    </li>
-                  ))}
-                </ol>
-                <div className="hero-loop">
-                  <Icon name="loop" size={18} /> Violations are written to spatial memory and Agent 2 re-plans until the
-                  scene verifies.
-                </div>
-                <div className="hero-actions">
-                  <button type="button" className="btn btn-primary btn-lg" onClick={() => void handleGenerate()}>
-                    <Icon name="play" size={16} /> Run the example
-                  </button>
-                  <button type="button" className="btn btn-ghost btn-lg" onClick={() => setPage('evaluation')}>
-                    <Icon name="chart" size={16} /> See the evaluation
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {result && !loading && (
-              <>
-                <div className="card summary">
-                  <div className="summary-top">
-                    <div className="summary-prompt">
-                      <div className="chip-row">
-                        <span className="chip muted">{prettyCategory(result.spec.room_type)}</span>
-                        {result.spec.style && <span className="chip muted">{prettyCategory(result.spec.style)}</span>}
-                        {result.fault_injected && <span className="chip warn">fault injected</span>}
-                        {result.refined && <span className="chip info">self-repaired</span>}
-                        {result.reference_image !== 'none' && <span className="chip muted">photo {result.reference_image}</span>}
-                      </div>
-                      <q>{result.prompt}</q>
-                    </div>
-                    <div className={`verdict ${result.passed ? 'ok' : 'bad'}`}>
-                      <Icon name={result.passed ? 'check' : 'alert'} size={26} />
-                      <div>
-                        <strong>{result.passed ? 'Verified' : 'Needs attention'}</strong>
-                        <span>score {Math.round(result.final_report.score * 100)}%</span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="kpis kpis-inline">
-                    <div className="kpi">
-                      <span className="kpi-label">Objects placed</span>
-                      <span className="kpi-value">
-                        {placedObjects.length}
-                        <small>/{requested}</small>
-                      </span>
-                    </div>
-                    <div className="kpi">
-                      <span className="kpi-label">Requirements met</span>
-                      <span className="kpi-value">
-                        {metrics.constraints_satisfied ?? 0}
-                        <small>/{metrics.constraints_total ?? 0}</small>
-                      </span>
-                    </div>
-                    <div className="kpi">
-                      <span className="kpi-label">Violations</span>
-                      <span className={`kpi-value ${result.final_report.violations.length ? 'bad' : 'ok'}`}>
-                        {result.final_report.violations.length}
-                        {result.refined && <small> (was {result.initial_report.violations.length})</small>}
-                      </span>
-                    </div>
-                    <div className="kpi">
-                      <span className="kpi-label">Refinements</span>
-                      <span className="kpi-value">{result.iterations}</span>
-                    </div>
-                    <div className="kpi">
-                      <span className="kpi-label">Time</span>
-                      <span className="kpi-value">
-                        {result.total_ms < 1000 ? result.total_ms.toFixed(0) : (result.total_ms / 1000).toFixed(1)}
-                        <small>{result.total_ms < 1000 ? ' ms' : ' s'}</small>
-                      </span>
-                    </div>
-                  </div>
-                  <PipelineStepper result={result} />
-                </div>
-
-                <div className="tabs" role="tablist">
-                  {TABS.map((t) => (
                     <button
-                      key={t.id}
+                      key={`ex-${i}`}
                       type="button"
-                      role="tab"
-                      aria-selected={activeTab === t.id}
-                      className={`tab ${activeTab === t.id ? 'active' : ''}`}
-                      onClick={() => setActiveTab(t.id)}
+                      className="chip-btn"
+                      onClick={() => {
+                        setPrompt(ex);
+                        handleGenerate(ex);
+                      }}
                     >
-                      <Icon name={t.icon} size={16} /> {t.label}
+                      Preset {i + 1}: {ex.slice(0, 32)}...
                     </button>
                   ))}
                 </div>
-
-                {activeTab === 'layout' && (
-                  <div className="layout-grid">
-                    <SceneViewer
-                      room={result.memory.room}
-                      objects={placedObjects}
-                      violations={result.final_report.violations}
-                      clearances={clearances}
-                    />
-                    <VerificationPanel
-                      initialReport={result.initial_report}
-                      finalReport={result.final_report}
-                      refined={result.refined}
-                      iterations={result.iterations}
-                      semantic={result.semantic}
-                    />
-                  </div>
-                )}
-
-                {activeTab === '3d' && (
-                  <Suspense fallback={<div className="card loading-inline">Loading the 3D viewer…</div>}>
-                    <Viewer3D scene={result.scene} violatingIds={violatingIds} render={result.render} />
-                  </Suspense>
-                )}
-
-                {activeTab === 'assets' && <AssetsPanel scene={result.scene} />}
-
-                {activeTab === 'trace' && <TraceTimeline result={result} />}
-
-                {activeTab === 'data' && (
-                  <div className="card">
-                    <div className="card-head">
-                      <div>
-                        <h3 className="card-title">Contracts between agents</h3>
-                        <p className="card-sub">
-                          {dataView === 'spec' && 'Scene specification from Agent 1 (pydantic-validated).'}
-                          {dataView === 'memory' && 'Persistent spatial memory of Agent 2: room, rules, placed objects, event log.'}
-                          {dataView === 'payload' && `Construction payload (${result.scene.format}) consumed by the Blender script.`}
-                        </p>
-                      </div>
-                      <div className="chip-row">
-                        <div className="seg seg-sm">
-                          {(['spec', 'memory', 'payload'] as const).map((v) => (
-                            <button key={v} type="button" className={dataView === v ? 'active' : ''} onClick={() => setDataView(v)}>
-                              {v === 'spec' ? 'Scene spec' : v === 'memory' ? 'Spatial memory' : 'Scene payload'}
-                            </button>
-                          ))}
-                        </div>
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => copyData(dataJson)}>
-                          <Icon name={copied ? 'check' : 'copy'} size={14} /> {copied ? 'Copied' : 'Copy'}
-                        </button>
-                      </div>
-                    </div>
-                    <pre className="code">{dataJson}</pre>
-                  </div>
-                )}
-              </>
+              </div>
             )}
-          </section>
-        </main>
-      )}
+
+            {/* Optional reference image (semantic / style cues only) */}
+            <div className="image-upload">
+              {referenceImage ? (
+                <div className="image-chip">
+                  <img src={referenceImage.url} alt="Reference" />
+                  <span title={referenceImage.name}>{referenceImage.name}</span>
+                  <button type="button" className="reset-btn" onClick={() => setReferenceImage(null)}>
+                    Remove
+                  </button>
+                </div>
+              ) : (
+                <label className="upload-label">
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => {
+                      handleImage(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                  📎 Add a reference photo (optional)
+                </label>
+              )}
+              <span className="upload-note">
+                Used only for room type, furniture and style cues
+                {health?.status === 'ok' && !health.vision ? ' · ignored by the offline mock LLM' : ''}
+              </span>
+            </div>
+
+            {/* Room Dimension Overrides */}
+            <div className="dimension-controls">
+              <div className="dim-row">
+                <label className="dim-label">
+                  Room Width: <strong>{roomWidth ? `${roomWidth.toFixed(1)}m` : 'Default'}</strong>
+                </label>
+                <input
+                  type="range"
+                  min="3.0"
+                  max="7.0"
+                  step="0.5"
+                  value={roomWidth || 4.0}
+                  onChange={(e) => setRoomWidth(parseFloat(e.target.value))}
+                />
+              </div>
+
+              <div className="dim-row">
+                <label className="dim-label">
+                  Room Depth: <strong>{roomDepth ? `${roomDepth.toFixed(1)}m` : 'Default'}</strong>
+                </label>
+                <input
+                  type="range"
+                  min="3.0"
+                  max="7.0"
+                  step="0.5"
+                  value={roomDepth || 4.0}
+                  onChange={(e) => setRoomDepth(parseFloat(e.target.value))}
+                />
+              </div>
+
+              {(roomWidth || roomDepth) && (
+                <button
+                  type="button"
+                  className="reset-btn"
+                  onClick={() => {
+                    setRoomWidth(undefined);
+                    setRoomDepth(undefined);
+                  }}
+                >
+                  Reset to Auto Room Dimensions
+                </button>
+              )}
+            </div>
+
+            {/* Refinement & Evaluation Controls */}
+            <div className="eval-options">
+              <label className="checkbox-label fault-highlight" id="fault-control">
+                <input
+                  type="checkbox"
+                  checked={injectFault}
+                  onChange={(e) => setInjectFault(e.target.checked)}
+                />
+                <span>
+                  <strong>Inject Fault (Evaluation Mode):</strong> Deliberately creates a collision to demonstrate Agent 4 verification and automatic repair.
+                </span>
+              </label>
+
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={semanticCheck}
+                  onChange={(e) => setSemanticCheck(e.target.checked)}
+                />
+                <span>
+                  <strong>Semantic check (VLM):</strong> Render the final plan and ask the vision model whether each requested relation holds.
+                </span>
+              </label>
+
+              <div className="iter-row">
+                <label className="dim-label">Max Refinement Loops:</label>
+                <select
+                  value={maxIterations}
+                  onChange={(e) => setMaxIterations(parseInt(e.target.value, 10))}
+                  className="select-dropdown"
+                >
+                  <option value={0}>0 (Single pass baseline — no loop)</option>
+                  <option value={1}>1 loop</option>
+                  <option value={2}>2 loops</option>
+                  <option value={3}>3 loops (Standard)</option>
+                  <option value={5}>5 loops</option>
+                </select>
+              </div>
+            </div>
+
+          </div>
+        </section>
+        <section key={showLab ? 'playground' : activeTab} className={`canvas-scene${showLab ? ' is-lab' : ''}`} aria-label="Studio content">
+          <div className="results-flow">
+            {!playground && activeTab === 'eval' && <EvaluationPanel />}
+
+            {showLab && <SpatialLab />}
+            {!playground && result && activeTab === 'visual' && (
+              <div className="visual-tab-grid">
+                <SceneViewer
+                  room={result.spec.room || result.memory.room}
+                  objects={placedObjects}
+                  violations={result.final_report.violations}
+                  clearances={clearances}
+                />
+
+                <div className="metrics-and-trace-col">
+                  <VerificationPanel
+                    initialReport={result.initial_report}
+                    finalReport={result.final_report}
+                    refined={result.refined}
+                    iterations={result.iterations}
+                    semantic={result.semantic}
+                  />
+
+
+                </div>
+              </div>
+            )}
+
+            {!playground && result && activeTab === '3d' && (
+              <Suspense fallback={<div className="json-card">Loading 3D viewer...</div>}>
+                <Viewer3D scene={result.scene} violatingIds={violatingIds} render={result.render} />
+              </Suspense>
+            )}
+
+            {!playground && result && activeTab === 'assets' && <AssetsPanel scene={result.scene} />}
+
+            {!playground && result && activeTab === 'memory' && (
+              <div className="memory-view">
+                <div className="card"><PipelineStepper result={result} /></div>
+                <TraceTimeline result={result} />
+              </div>
+            )}
+
+            {!playground && result && dataJson && (
+              <div className="json-card">
+                <div className="json-header">
+                  <h4>{dataJson.title}</h4>
+                  <button className="btn btn-ghost btn-sm" onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(dataJson.text);
+                      setCopiedTab(activeTab);
+                    } catch {
+                      setError('Clipboard access failed. You can select and copy the JSON directly.');
+                    }
+                  }}>{copiedTab === activeTab ? 'Copied' : 'Copy JSON'}</button>
+                </div>
+                <pre className="json-block">{dataJson.text}</pre>
+              </div>
+            )}
+
+          </div>
+        </section>
+      </main>
+
+      <GuidedTour step={tour} onStep={n=>{if(n===0){setPlayground(true);} if(n===2)setSettings(true);else setSettings(false); setAppearance(n===5);setTour(n);}} onClose={()=>{setTour(-1);setSettings(false);setAppearance(false);}} />
     </div>
   );
 }
