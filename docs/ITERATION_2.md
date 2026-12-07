@@ -44,7 +44,15 @@ defects found while auditing the v0.1.0 code.
 ## What remains (needs resources outside this repository)
 
 1. **Run the Blender path for real.** Blender is not installed on the development machine. The script is written for Blender ≥ 3.2 (`wm.obj_import`, Workbench engine), and its pure-Python parts (walls, cameras, arguments) and the runner/construction check are unit-tested with a fake Blender. The first real run may need small API adjustments.
-2. **Download and index the 3D-FUTURE subset.** The dataset licence requires manual download. Verify the front-facing convention of the imported meshes; the script assumes the asset's front maps to −y after OBJ import.
+2. **Download and index the 3D-FUTURE subset.** The dataset licence requires an application on Tianchi, so this step is manual. Everything after the download is automated (v0.3.0): the indexer reads the zip directly, rejects implausibly sized meshes and copies a style-diverse subset. Then verify the front-facing convention once in the 3D view. See [ASSETS.md](ASSETS.md).
 3. **Live VLM checks.** Run `scripts/live_gemini_check.py` to confirm semantic verification and reference-image handling with the real model, and record the agreement rate for the report.
 4. **Optional semantic gating.** The VLM verdict is currently advisory. Feeding confident disagreements back into refinement is a small change in the controller, if wanted after measuring VLM reliability.
 5. **Manual qualitative review** (proposal §9) of a sample of generated scenes.
+
+## Follow-up (v0.3.0): asset pipeline and presentation UI
+
+- **3D-FUTURE indexer hardened for the real download.** It reads the extracted folder or the zip (extracting only the chosen models) and finds `model_info.json` one level down. It never uses the unit-scaled `normalized_model.obj`, rejects meshes more than 2.5× off the catalog size, excludes stools and kids' beds, copies the subset with relative paths, and records the `image.jpg` thumbnails.
+- **Demo asset pack** (`python -m spatialmind.sample_assets`). 26 original, textured furniture meshes in the 3D-FUTURE layout, indexed by the same code, so the mesh path is demonstrable without the dataset. Real assets rank above it.
+- **Multiple manifests**, auto-discovered by default; relative paths resolve against the manifest.
+- **Asset file endpoint** `/api/asset-files/{model|texture|thumbnail}/{asset_id}`, which serves only files listed in a loaded manifest.
+- **UI redesign.** Light, projector-friendly theme; Studio and Evaluation pages; result summary with KPIs and a pipeline stepper; real meshes in the 3D view; a new Assets tab; and a visual system comparison.

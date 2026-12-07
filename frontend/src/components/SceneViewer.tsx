@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { styleFor } from '../colors';
+import { prettyCategory, styleFor } from '../colors';
 import type { Opening, PlacedObject, Room, Violation } from '../types';
 
 interface SceneViewerProps {
@@ -10,9 +10,15 @@ interface SceneViewerProps {
   clearances?: Record<string, number>;
 }
 
-const SVG_W = 600;
-const SVG_H = 520;
-const PADDING = 50;
+const SVG_W = 640;
+const SVG_H = 540;
+const PADDING = 56;
+const INK = '#0f172a';
+const MUTED = '#94a3b8';
+const DOOR = '#d97706';
+const WINDOW = '#0284c7';
+const BAD = '#dc2626';
+const ACCENT = '#4f46e5';
 
 export const SceneViewer: React.FC<SceneViewerProps> = ({
   room,
@@ -43,17 +49,9 @@ export const SceneViewer: React.FC<SceneViewerProps> = ({
       case 'north':
         return { p1: [toSvgX(lo), offsetY], p2: [toSvgX(hi), offsetY], n: [0, 1] };
       case 'south':
-        return {
-          p1: [toSvgX(lo), offsetY + roomSvgH],
-          p2: [toSvgX(hi), offsetY + roomSvgH],
-          n: [0, -1],
-        };
+        return { p1: [toSvgX(lo), offsetY + roomSvgH], p2: [toSvgX(hi), offsetY + roomSvgH], n: [0, -1] };
       case 'east':
-        return {
-          p1: [offsetX + roomSvgW, toSvgY(lo)],
-          p2: [offsetX + roomSvgW, toSvgY(hi)],
-          n: [-1, 0],
-        };
+        return { p1: [offsetX + roomSvgW, toSvgY(lo)], p2: [offsetX + roomSvgW, toSvgY(hi)], n: [-1, 0] };
       default:
         return { p1: [offsetX, toSvgY(lo)], p2: [offsetX, toSvgY(hi)], n: [1, 0] };
     }
@@ -62,100 +60,62 @@ export const SceneViewer: React.FC<SceneViewerProps> = ({
   // Floor objects first, items resting on furniture (lamps) on top.
   const ordered = [...objects].sort((a, b) => (a.elevation ?? 0) - (b.elevation ?? 0));
   const hovered = objects.find((o) => o.id === hoveredId);
+  const categories = [...new Set(objects.map((o) => o.category))];
 
   return (
-    <div className="scene-viewer-card">
-      <div className="scene-viewer-header">
-        <div className="scene-title-group">
-          <span className="live-dot" />
-          <h3 className="scene-title">2D Top-Down Spatial Layout</h3>
-          <span className="room-dim-pill">
-            {room.width.toFixed(1)}m × {room.depth.toFixed(1)}m ({room.height.toFixed(1)}m H)
-          </span>
+    <div className="card plan-card">
+      <div className="card-head">
+        <div>
+          <h3 className="card-title">Floor plan</h3>
+          <p className="card-sub">
+            {room.width.toFixed(1)} × {room.depth.toFixed(1)} m · ceiling {room.height.toFixed(1)} m · hover an object to inspect it
+          </p>
         </div>
-        <div className="scene-controls">
-          <label className="toggle-label">
-            <input
-              type="checkbox"
-              checked={showClearance}
-              onChange={(e) => setShowClearance(e.target.checked)}
-            />
-            Show Clearance Zones
-          </label>
-        </div>
+        <label className="switch">
+          <input type="checkbox" checked={showClearance} onChange={(e) => setShowClearance(e.target.checked)} />
+          <span className="switch-track" />
+          Clearance zones
+        </label>
       </div>
 
-      <div className="canvas-wrapper">
+      <div className="plan-canvas">
         <svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} className="room-svg" preserveAspectRatio="xMidYMid meet">
           <defs>
-            <pattern id="grid-pattern" width={scale * 0.5} height={scale * 0.5} patternUnits="userSpaceOnUse">
-              <path
-                d={`M ${scale * 0.5} 0 L 0 0 0 ${scale * 0.5}`}
-                fill="none"
-                stroke="rgba(255, 255, 255, 0.04)"
-                strokeWidth="1"
-              />
+            <pattern id="grid-minor" width={scale * 0.5} height={scale * 0.5} patternUnits="userSpaceOnUse">
+              <path d={`M ${scale * 0.5} 0 L 0 0 0 ${scale * 0.5}`} fill="none" stroke="#eef0f4" strokeWidth="1" />
             </pattern>
-            <pattern id="major-grid" width={scale} height={scale} patternUnits="userSpaceOnUse">
-              <path
-                d={`M ${scale} 0 L 0 0 0 ${scale}`}
-                fill="none"
-                stroke="rgba(255, 255, 255, 0.08)"
-                strokeWidth="1.2"
-              />
+            <pattern id="grid-major" width={scale} height={scale} patternUnits="userSpaceOnUse">
+              <path d={`M ${scale} 0 L 0 0 0 ${scale}`} fill="none" stroke="#e2e6ec" strokeWidth="1.2" />
             </pattern>
-            <marker
-              id="arrow-front"
-              viewBox="0 0 10 10"
-              refX="6"
-              refY="5"
-              markerWidth="6"
-              markerHeight="6"
-              orient="auto-start-reverse"
-            >
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+            <marker id="arrow-front" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill={ACCENT} />
             </marker>
+            <marker id="arrow-bad" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill={BAD} />
+            </marker>
+            <filter id="soft-shadow" x="-10%" y="-10%" width="120%" height="120%">
+              <feDropShadow dx="0" dy="2" stdDeviation="4" floodColor="#0f172a" floodOpacity="0.08" />
+            </filter>
           </defs>
 
-          <rect width={SVG_W} height={SVG_H} fill="#0d1117" />
+          {/* Room shell */}
+          <rect x={offsetX} y={offsetY} width={roomSvgW} height={roomSvgH} fill="#ffffff" filter="url(#soft-shadow)" />
+          <rect x={offsetX} y={offsetY} width={roomSvgW} height={roomSvgH} fill="url(#grid-minor)" />
+          <rect x={offsetX} y={offsetY} width={roomSvgW} height={roomSvgH} fill="url(#grid-major)" />
+          <rect x={offsetX} y={offsetY} width={roomSvgW} height={roomSvgH} fill="none" stroke="#334155" strokeWidth="5" />
 
-          <g>
-            <rect x={offsetX} y={offsetY} width={roomSvgW} height={roomSvgH} fill="#161b22" stroke="#30363d" strokeWidth="2" />
-            <rect x={offsetX} y={offsetY} width={roomSvgW} height={roomSvgH} fill="url(#grid-pattern)" />
-            <rect x={offsetX} y={offsetY} width={roomSvgW} height={roomSvgH} fill="url(#major-grid)" />
+          {/* Compass */}
+          <g transform={`translate(${SVG_W - 30}, 34)`}>
+            <circle r="15" fill="#ffffff" stroke="#e2e6ec" />
+            <path d="M 0 -10 L 5 4 L 0 1 L -5 4 Z" fill="#334155" />
+            <text y="-19" className="plan-cardinal" textAnchor="middle">N</text>
           </g>
-
-          {/* Cardinal labels */}
-          <text x={offsetX + roomSvgW / 2} y={offsetY - 12} className="cardinal-label" textAnchor="middle">
-            NORTH
-          </text>
-          <text x={offsetX + roomSvgW / 2} y={offsetY + roomSvgH + 24} className="cardinal-label" textAnchor="middle">
-            SOUTH
-          </text>
-          <text
-            x={offsetX - 14}
-            y={offsetY + roomSvgH / 2}
-            className="cardinal-label"
-            textAnchor="middle"
-            transform={`rotate(-90 ${offsetX - 14} ${offsetY + roomSvgH / 2})`}
-          >
-            WEST
-          </text>
-          <text
-            x={offsetX + roomSvgW + 16}
-            y={offsetY + roomSvgH / 2}
-            className="cardinal-label"
-            textAnchor="middle"
-            transform={`rotate(90 ${offsetX + roomSvgW + 16} ${offsetY + roomSvgH / 2})`}
-          >
-            EAST
-          </text>
 
           {/* Doors and windows */}
           {room.openings.map((op, idx) => {
             const { p1, p2, n } = openingGeometry(op);
             const isWindow = op.kind === 'window';
-            const color = isWindow ? '#38bdf8' : '#f59e0b';
+            const color = isWindow ? WINDOW : DOOR;
             const reach = op.width * scale;
             // Door: hinge at p1, leaf swings into the room; the verifier keeps the
             // square (opening width x reach) in front of the door free.
@@ -167,26 +127,36 @@ export const SceneViewer: React.FC<SceneViewerProps> = ({
             const zoneY = Math.min(p1[1], p2[1], leaf[1], p2[1] + n[1] * reach);
             const zoneW = Math.abs(ax) + Math.abs(n[0]) * reach;
             const zoneH = Math.abs(ay) + Math.abs(n[1]) * reach;
-            const labelX = (p1[0] + p2[0]) / 2 - n[0] * 14;
-            const labelY = (p1[1] + p2[1]) / 2 - n[1] * 10 + (n[1] === 0 ? 0 : 4);
+            const labelX = (p1[0] + p2[0]) / 2 - n[0] * 30;
+            const labelY = (p1[1] + p2[1]) / 2 - n[1] * 14 + (n[1] === 0 ? 4 : n[1] > 0 ? 0 : 6);
             return (
               <g key={`opening-${idx}`}>
                 {!isWindow && (
                   <>
-                    <rect x={zoneX} y={zoneY} width={zoneW} height={zoneH} fill="rgba(245, 158, 11, 0.06)" />
-                    <line x1={p1[0]} y1={p1[1]} x2={leaf[0]} y2={leaf[1]} stroke="rgba(245, 158, 11, 0.6)" strokeWidth="1.5" />
+                    <rect x={zoneX} y={zoneY} width={zoneW} height={zoneH} fill="rgba(217, 119, 6, 0.06)" />
+                    <line x1={p1[0]} y1={p1[1]} x2={leaf[0]} y2={leaf[1]} stroke={DOOR} strokeWidth="1.5" />
                     <path
                       d={`M ${p2[0]} ${p2[1]} A ${reach} ${reach} 0 0 ${sweep} ${leaf[0]} ${leaf[1]}`}
                       fill="none"
-                      stroke="rgba(245, 158, 11, 0.45)"
-                      strokeWidth="1.5"
+                      stroke={DOOR}
+                      strokeOpacity="0.6"
+                      strokeWidth="1.25"
                       strokeDasharray="4 3"
                     />
                   </>
                 )}
-                <line x1={p1[0]} y1={p1[1]} x2={p2[0]} y2={p2[1]} stroke={color} strokeWidth="6" strokeLinecap="round" />
-                <text x={labelX} y={labelY} className="opening-tag" textAnchor="middle" fill={color}>
-                  {isWindow ? `Window ${op.width.toFixed(1)}m` : `Door ${op.width.toFixed(1)}m`}
+                <line x1={p1[0]} y1={p1[1]} x2={p2[0]} y2={p2[1]} stroke="#ffffff" strokeWidth="7" />
+                <line
+                  x1={p1[0]}
+                  y1={p1[1]}
+                  x2={p2[0]}
+                  y2={p2[1]}
+                  stroke={color}
+                  strokeWidth={isWindow ? 4 : 5}
+                  strokeDasharray={isWindow ? '10 3' : undefined}
+                />
+                <text x={labelX} y={labelY} className="plan-opening" textAnchor="middle" fill={color}>
+                  {isWindow ? 'Window' : 'Door'}
                 </text>
               </g>
             );
@@ -210,7 +180,7 @@ export const SceneViewer: React.FC<SceneViewerProps> = ({
             // Front direction: rot 0 -> south, 90 -> east, 180 -> north, 270 -> west.
             const front: Record<number, [number, number]> = { 0: [0, 1], 90: [1, 0], 180: [0, -1], 270: [-1, 0] };
             const [fx, fy] = front[obj.rotation] ?? [0, 1];
-            const arrowLen = (fx !== 0 ? effW : effH) / 2 + 14;
+            const half = (fx !== 0 ? effW : effH) / 2;
 
             const clearance = (clearances[obj.id] ?? 0) * scale;
             let zone: { x: number; y: number; w: number; h: number } | null = null;
@@ -220,104 +190,133 @@ export const SceneViewer: React.FC<SceneViewerProps> = ({
               else if (fy === 1) zone = { x: left, y: top + effH, w: effW, h: clearance };
               else zone = { x: left, y: top - clearance, w: effW, h: clearance };
             }
+            const stroke = isViolating ? BAD : styleInfo.stroke;
+            // Pick the largest label size that fits inside the footprint (hover shows the rest).
+            const name = prettyCategory(obj.category);
+            const labelSize = [12.5, 10.5, 9].find((px) => name.length * px * 0.62 + 8 < effW && px + 8 < effH);
+            const showLabel = !isSupported && labelSize !== undefined;
 
             return (
               <g
                 key={obj.id}
                 onMouseEnter={() => setHoveredId(obj.id)}
                 onMouseLeave={() => setHoveredId(null)}
-                className="furniture-group"
-                style={{ cursor: 'pointer' }}
+                className="plan-object"
               >
-                {showClearance && isHovered && zone && (
+                {showClearance && zone && (isHovered || isViolating) && (
                   <rect
                     x={zone.x}
                     y={zone.y}
                     width={zone.w}
                     height={zone.h}
-                    fill="rgba(56, 189, 248, 0.12)"
-                    stroke="rgba(56, 189, 248, 0.4)"
-                    strokeDasharray="3 3"
+                    fill={isViolating ? 'rgba(220, 38, 38, 0.08)' : 'rgba(79, 70, 229, 0.08)'}
+                    stroke={isViolating ? BAD : ACCENT}
+                    strokeOpacity="0.5"
+                    strokeDasharray="4 3"
                     rx="3"
                   />
                 )}
 
-                <rect
-                  x={left}
-                  y={top}
-                  width={effW}
-                  height={effH}
-                  fill={isViolating ? 'rgba(239, 68, 68, 0.35)' : styleInfo.fill}
-                  stroke={isViolating ? '#ef4444' : isHovered ? '#60a5fa' : styleInfo.stroke}
-                  strokeWidth={isViolating || isHovered ? 2.5 : 1.5}
-                  strokeDasharray={isSupported ? '3 2' : undefined}
-                  rx={isSupported ? effW / 2 : 4}
-                  className="furniture-box"
-                />
-
-                {!isSupported && (
-                  <line
-                    x1={cx}
-                    y1={cy}
-                    x2={cx + fx * arrowLen * 0.75}
-                    y2={cy + fy * arrowLen * 0.75}
-                    stroke={isViolating ? '#ef4444' : '#38bdf8'}
-                    strokeWidth="2"
-                    markerEnd="url(#arrow-front)"
+                {isSupported ? (
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={Math.max(7, Math.min(effW, effH) / 2)}
+                    fill="#fef3c7"
+                    stroke={isViolating ? BAD : '#ca8a04'}
+                    strokeWidth={isHovered ? 2.5 : 1.75}
+                  />
+                ) : (
+                  <rect
+                    x={left}
+                    y={top}
+                    width={effW}
+                    height={effH}
+                    fill={isViolating ? 'rgba(220, 38, 38, 0.12)' : styleInfo.fill}
+                    stroke={stroke}
+                    strokeWidth={isViolating || isHovered ? 2.5 : 1.5}
+                    rx={4}
                   />
                 )}
 
-                {isSupported ? (
-                  <text x={cx} y={cy} textAnchor="middle" dominantBaseline="central" className="furniture-sublabel" fill="#fef9c3">
-                    lamp
-                  </text>
-                ) : (
-                  <text x={cx} y={cy} textAnchor="middle" dominantBaseline="central" className="furniture-label" fill="#f1f5f9">
-                    {obj.category.replace('_', ' ')}
-                  </text>
+                {!isSupported && (
+                  <line
+                    x1={cx + fx * (half - Math.min(20, half * 0.6))}
+                    y1={cy + fy * (half - Math.min(20, half * 0.6))}
+                    x2={cx + fx * (half - 3)}
+                    y2={cy + fy * (half - 3)}
+                    stroke={isViolating ? BAD : ACCENT}
+                    strokeWidth="2"
+                    markerEnd={isViolating ? 'url(#arrow-bad)' : 'url(#arrow-front)'}
+                  />
                 )}
 
-                {!isSupported && effH > 35 && (
-                  <text x={cx} y={cy + 13} textAnchor="middle" className="furniture-sublabel" fill="rgba(255, 255, 255, 0.55)">
-                    {obj.width.toFixed(1)}×{obj.depth.toFixed(1)}m
-                  </text>
+                {showLabel && (
+                  <>
+                    <text x={cx} y={cy + (effH > 44 ? -2 : labelSize / 3)} textAnchor="middle" className="plan-label" fill={INK} fontSize={labelSize}>
+                      {name}
+                    </text>
+                    {effH > 44 && labelSize === 12.5 && effW > 74 && (
+                      <text x={cx} y={cy + 12} textAnchor="middle" className="plan-sublabel" fill={MUTED}>
+                        {obj.width.toFixed(1)} × {obj.depth.toFixed(1)} m
+                      </text>
+                    )}
+                  </>
                 )}
               </g>
             );
           })}
 
-          {/* Scale legend */}
-          <g transform={`translate(${SVG_W - 110}, ${SVG_H - 24})`}>
-            <line x1="0" y1="0" x2={scale} y2="0" stroke="#94a3b8" strokeWidth="2.5" />
-            <line x1="0" y1="-4" x2="0" y2="4" stroke="#94a3b8" strokeWidth="1.5" />
-            <line x1={scale} y1="-4" x2={scale} y2="4" stroke="#94a3b8" strokeWidth="1.5" />
-            <text x={scale / 2} y="-6" textAnchor="middle" fill="#94a3b8" fontSize="10">
-              1.0 metre
+          {/* Scale bar */}
+          <g transform={`translate(${SVG_W - PADDING - scale}, ${SVG_H - 18})`}>
+            <line x1="0" y1="0" x2={scale} y2="0" stroke="#64748b" strokeWidth="2" />
+            <line x1="0" y1="-4" x2="0" y2="4" stroke="#64748b" strokeWidth="1.5" />
+            <line x1={scale} y1="-4" x2={scale} y2="4" stroke="#64748b" strokeWidth="1.5" />
+            <text x={scale / 2} y="-7" textAnchor="middle" className="plan-sublabel" fill="#64748b">
+              1 m
             </text>
           </g>
         </svg>
       </div>
 
-      {hovered && (
-        <div className="hover-inspector">
-          <span className="inspector-id">📦 {hovered.id}</span>
-          <span className="inspector-badge">
-            Pos: ({hovered.x.toFixed(2)}m, {hovered.y.toFixed(2)}m)
-          </span>
-          <span className="inspector-badge">
-            Dim: {hovered.width}m W × {hovered.depth}m D × {hovered.height}m H
-          </span>
-          <span className="inspector-badge">Rot: {hovered.rotation}° CCW</span>
-          {hovered.supported_by && (
-            <span className="inspector-badge">
-              On: {hovered.supported_by} (z = {hovered.elevation.toFixed(2)}m)
+      <div className="plan-footer">
+        {hovered ? (
+          <div className="inspector">
+            <strong>{hovered.id}</strong>
+            <span>
+              at ({hovered.x.toFixed(2)}, {hovered.y.toFixed(2)}) m
             </span>
-          )}
-          {(clearances[hovered.id] ?? 0) > 0 && (
-            <span className="inspector-badge">Clearance: {clearances[hovered.id].toFixed(1)}m</span>
-          )}
-        </div>
-      )}
+            <span>
+              {hovered.width} × {hovered.depth} × {hovered.height} m
+            </span>
+            <span>rotated {hovered.rotation}°</span>
+            {hovered.supported_by && (
+              <span>
+                on {hovered.supported_by} (z = {hovered.elevation.toFixed(2)} m)
+              </span>
+            )}
+            {(clearances[hovered.id] ?? 0) > 0 && <span>needs {clearances[hovered.id].toFixed(1)} m in front</span>}
+          </div>
+        ) : (
+          <div className="legend">
+            {categories.map((c) => (
+              <span key={c} className="legend-item">
+                <span className="legend-swatch" style={{ background: styleFor(c).fill, borderColor: styleFor(c).stroke }} />
+                {prettyCategory(c)}
+              </span>
+            ))}
+            <span className="legend-item">
+              <span className="legend-line" style={{ background: DOOR }} /> Door
+            </span>
+            <span className="legend-item">
+              <span className="legend-line dashed" style={{ color: WINDOW }} /> Window
+            </span>
+            <span className="legend-item">
+              <span className="legend-arrow">→</span> Front
+            </span>
+          </div>
+        )}
+      </div>
     </div>
   );
 };
