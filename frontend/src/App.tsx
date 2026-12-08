@@ -286,7 +286,7 @@ export function App() {
       }} data-exiting={pageTransition === 'studio-out' ? 'true' : undefined}>
         <div className="canvas-title" key={`title-${showLab ? 'playground' : activeTab}`}>
           <h2>{showLab ? 'Spatial playground' : tabs.find(tab => tab.id === activeTab)?.label}</h2>
-          <p>{showLab ? 'Move the desk, test for overlaps, and repair its position.' : activeTab !== 'eval' && result ? `${placedObjects.length} objects · ${result.final_report.violations.length} violations` : 'Compare pipeline configurations.'}</p>
+          <p>{showLab ? 'Move the desk, test for overlaps, and repair its position.' : activeTab !== 'eval' && result ? `${placedObjects.length} objects · ${result.final_report.violations.length} violations${result.reference_image !== 'none' ? ` · reference photo ${result.reference_image}` : ''}` : 'Compare pipeline configurations.'}</p>
         </div>
         <nav className="canvas-tools" id="result-tabs" aria-label="Studio views">
           <button className={showLab ? 'selected' : ''} onClick={() => { setPlayground(true); setActiveTab('3d'); }} aria-current={showLab ? 'page' : undefined} aria-label="Playground">◇ <span>Playground</span></button>
@@ -311,8 +311,9 @@ export function App() {
         </div>
         <section className="canvas-composer" id="prompt-panel">
           <div className="composer-label"><span className="eyebrow">IMAGINE A SPACE</span><button onClick={()=>{setSettings(!settings);setAppearance(false);}} aria-expanded={settings}>⚙ Scene settings</button></div>
-          <div className="composer-input"><textarea className="prompt-textarea" aria-label="Room description" rows={2} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe your space…"/><button id="generate-control" className="primary-cta" disabled={loading||!prompt.trim()} onClick={()=>handleGenerate()}>{loading?'Reasoning…':'Generate'}</button></div>
+          <div className="composer-input"><label className="composer-attach" title="Attach a reference photo (PNG, JPEG or WebP, max 4 MB)" aria-label="Attach reference photo"><input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{handleImage(e.target.files?.[0]);e.target.value='';}}/>{referenceImage?<img src={referenceImage.url} alt=""/>:'📎'}</label><textarea className="prompt-textarea" aria-label="Room description" rows={2} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Describe your space…"/><button id="generate-control" className="primary-cta" disabled={loading||!prompt.trim()} onClick={()=>handleGenerate()}>{loading?'Reasoning…':'Generate'}</button></div>
           
+          {referenceImage&&<div className="composer-ref"><span>Reference photo: <strong title={referenceImage.name}>{referenceImage.name}</strong>{health?.status==='ok'&&!health.vision?' · ignored by the offline mock LLM':' · used for room type, furniture and style cues'}</span><button type="button" className="reset-btn" onClick={()=>setReferenceImage(null)}>Remove</button></div>}
           {error&&<div className="error-banner" role="alert">{error}</div>}
           <div className="settings-popover" hidden={!settings}>
             {/* Quick Example Presets */}
