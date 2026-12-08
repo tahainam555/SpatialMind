@@ -104,13 +104,19 @@ def wall_pieces(room: dict[str, Any]) -> list[dict[str, Any]]:
     return pieces
 
 
-def camera_poses(room: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """A top-down orthographic camera and a perspective camera looking over the south wall."""
+def camera_poses(room: dict[str, Any], aspect: float = 4 / 3) -> dict[str, dict[str, Any]]:
+    """A top-down orthographic camera and a perspective camera looking over the south wall.
+
+    ``aspect`` is the image width / height. Blender's ``ortho_scale`` spans the longer side of
+    the image, so the scale must cover the room's depth stretched by the aspect ratio too,
+    otherwise a landscape render crops the north and south ends of the room.
+    """
     w, d, h = float(room["width"]), float(room["depth"]), float(room["height"])
+    span = max(w, d * aspect) if aspect >= 1 else max(d, w / aspect)
     return {
         "topdown": {
             "location": [w / 2, d / 2, h + 6.0],
-            "ortho_scale": max(w, d) * 1.15,
+            "ortho_scale": span * 1.15,
             "type": "ORTHO",
         },
         "perspective": {
@@ -281,7 +287,8 @@ def main(argv: list[str]) -> None:  # pragma: no cover - needs Blender
     sun.rotation_euler = (math.radians(40), 0.0, math.radians(30))
 
     renders: list[str] = []
-    for name, pose in camera_poses(room).items():
+    aspect = scene.render.resolution_x / scene.render.resolution_y
+    for name, pose in camera_poses(room, aspect).items():
         scene.camera = _camera(bpy, name, pose)
         scene.render.filepath = str(out_dir / f"{name}.png")
         bpy.ops.render.render(write_still=True)

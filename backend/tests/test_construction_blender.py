@@ -178,6 +178,16 @@ def test_cameras_and_args() -> None:
         parse_args(["blender"])
 
 
+@pytest.mark.parametrize("aspect", [4 / 3, 1.0, 0.75])
+def test_topdown_camera_fits_whole_room(aspect: float) -> None:
+    """Regression: a 4:3 render of a square room used to crop its north and south ends."""
+    room = {"width": 4.0, "depth": 4.0, "height": 2.6}
+    scale = camera_poses(room, aspect)["topdown"]["ortho_scale"]
+    # Blender's ortho_scale spans the longer image side; the other side is scaled by the aspect.
+    view_w, view_d = (scale, scale / aspect) if aspect >= 1 else (scale * aspect, scale)
+    assert view_w >= room["width"] and view_d >= room["depth"]
+
+
 # -- Blender runner ------------------------------------------------------------------
 
 
