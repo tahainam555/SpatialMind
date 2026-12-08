@@ -36,6 +36,7 @@ cannot send the refinement loop into oscillation.
 ```powershell
 cd frontend; npm.cmd ci; npm.cmd run build; cd ..
 cd backend
+py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\python.exe -m spatialmind.sample_assets   # demo furniture meshes (once)
 .\.venv\Scripts\python.exe -m uvicorn spatialmind.main:app --port 8000
@@ -118,16 +119,12 @@ cd backend; .\.venv\Scripts\python.exe scripts\live_gemini_check.py
 
 ## 🖥️ Interface
 
-A light, presentation-friendly layout with two pages, **Studio** and **Evaluation**.
+The studio opens on a cover with an axonometric preview. Choose **Enter the studio** or **Explore a guided demo**.
 
-1. **Compose.** Free text or one of the examples, a *Demonstrate self-repair* switch (fault injection), and options for refinement loops, room size, the semantic check and a **reference photo** (used only for room type, furniture and style cues).
-2. **Result summary.** Verdict, score, objects placed, requirements met, violations before and after repair, refinement count and time, plus a five-step pipeline stepper (Understand → Plan → Construct → Verify → Refine).
-3. **Layout & verification.** 2D plan with walls, door swing and keep-clear zones, windows, front arrows, items resting on furniture and a hover inspector. Beside it, the geometric checks, every requirement, remaining violations with severity and suggested fix, and the semantic (VLM) verdicts.
-4. **3D scene.** An orbitable three.js preview of the exact payload Blender consumes, with the **retrieved furniture meshes** (or boxes), plus Blender renders when configured.
-5. **Assets.** The asset chosen for each object, with thumbnail, source (3D-FUTURE, demo pack or procedural), size and scale.
-6. **Trace & memory.** Every state-machine step with timing, and the spatial-memory event log.
-7. **Data.** The contracts between agents (scene spec, spatial memory, construction payload) with copy.
-8. **Evaluation.** Runs the benchmark: headline numbers, a visual system comparison and per-prompt tables.
+1. **Explore.** Orbit the interactive bedroom, switch to the 2D plan, show relationships, or compare collision and repaired placements. Open **Spatial playground** to move the desk and record rejected poses.
+2. **Generate.** Enter a room brief in the dock. The sparkle button opens **Scene settings** with a room brief, presets, dimensions, fault injection, refinement loops, semantic checks, and reference photos.
+3. **Review.** Switch between 2D and 3D on the canvas. Open the full-page **Inspect** workspace for verification, retrieved assets, scene specification, spatial memory and traces, construction payload, and evaluation. The 3D viewer shows Blender output when configured.
+4. **Appearance.** Change theme, layout, typography, canvas pattern, spacing, or materials.
 
 ---
 

@@ -1,0 +1,27 @@
+'use client'
+import { Check, CircleAlert, Info } from 'lucide-react'
+import { useState } from 'react'
+import { relations, sampleData, trace } from './data'
+
+const tabs = ['Verify','Memory','Trace','Evaluation','Developer'] as const
+export function Inspector({ failed, active = true }: { failed: boolean; active?: boolean }) {
+  const [tab,setTab] = useState<typeof tabs[number]>('Verify')
+  return <aside id="workspace-inspector" className="panel inspector"><div className="panel-heading"><div><h2>Inspector</h2><p>What happened, and why.</p></div><span className="panel-number">03 / 03</span></div>
+    <div className="inspector-tabs" role="tablist" aria-label="Inspector views">{tabs.map(t=><button key={t} role="tab" aria-selected={tab===t} className={tab===t?'active':''} onClick={()=>setTab(t)}>{t}</button>)}</div>
+    <div className="inspector-content" role="tabpanel">
+      {!active ? <div className="inspector-note">Generate a room to inspect the sample run.</div> : <>
+      {tab==='Verify' && <><div className="section-top"><div><h3>Verification report</h3><p>Sample checks for the selected placement.</p></div><span className="status-pill" style={failed ? {color:'var(--violation)',background:'color-mix(in srgb, var(--violation) 10%, transparent)'} : undefined}>{failed?'2 ISSUES':'VERIFIED'}</span></div>
+        <div className="verdict-summary"><div className="check-circle" style={failed?{color:'var(--violation)',borderColor:'var(--violation)'}:undefined}>{failed?<CircleAlert size={17}/>:<Check size={17}/>}</div><div><strong>{failed?'Layout needs refinement':'All geometric checks passed'}</strong><span>{failed?'Collision and relation violation detected':'No collisions · all constraints satisfied'}</span></div></div>
+        <div className="judges-head"><div><strong>Two judges</strong><p className="subtext">5 of 6 checks agree · 5 relations shown</p></div><div className="agreement"><span className="ring"/>83%<br/>agree</div></div>
+        <div className="judge-columns"><span>Requested relation</span><span>Geom.</span><span>VLM</span></div>
+        {relations.map(r=>{const geom=failed&&r.name==='NEAR'?false:r.geometry;return <div className="judge-row" key={r.name}><div><div className="relation-name">{r.name}</div><div className="relation-detail">{r.detail}</div></div><span className={`judge-icon ${geom?'':'disagree'}`}>{geom?<Check size={13}/>:<CircleAlert size={13}/>} {geom?'Pass':'Fail'}</span><span className={`judge-icon ${r.semantic?'':'disagree'}`}>{r.semantic?<Check size={13}/>:<CircleAlert size={13}/>} {r.semantic?'Pass':'Diff.'}</span></div>})}
+        <div className="inspector-note"><Info size={12} style={{display:'inline',verticalAlign:'middle',marginRight:5}}/><strong>Illustrative sample results.</strong> These checks replay the supplied run; they are not a live geometry or VLM evaluation.</div>
+      </>}
+      {tab==='Memory' && <><div className="section-top"><div><h3>Spatial memory</h3><p>Rejected poses stay in the planner’s memory.</p></div><span className="status-pill">1 REPAIR</span></div><div className="metric-row"><div className="metric"><b>01</b><span>REJECTED POSE</span></div><div className="metric"><b>02</b><span>ITERATIONS</span></div></div><div className="timeline">{[['place bed_1','position 1.0, 2.9 · 0°'],['place desk_1','position 1.3, 2.9 · 0°'],['remove desk_1','rejected: collision with bed_1'],['place desk_1','position 2.9, 3.65 · 0°']].map(([a,b],i)=><div className={`timeline-item ${i===2?'failed':''}`} key={a+i}><span className="timeline-dot"/><div><strong>{a}</strong><p>{b}</p></div></div>)}</div><div className="inspector-note">The dashed outline on the plan is the remembered pose, not an object in the final layout.</div></>}
+      {tab==='Trace' && <><div className="section-top"><div><h3>Execution trace</h3><p>The complete deterministic run.</p></div><span className="status-pill">DONE</span></div><div style={{marginTop:16}}>{trace.map(([name,time],i)=><div className="trace-row" key={i}><span style={{color:name.includes('FAIL')?'var(--violation)':name.includes('PASS')?'var(--accent)':undefined}}>{name}</span><span>{time}</span></div>)}</div></>}
+      {tab==='Evaluation' && <><div className="section-top"><div><h3>System evaluation</h3><p>Baseline compared with the full system.</p></div></div>{[['Collisions','57','0'],['Relations met','42%','100%'],['Pass rate','0%','100%']].map(([name,a,b])=><div className="slope" key={name}><div className="slope-title">{name}</div><svg viewBox="0 0 280 65" role="img" aria-label={`${name}: baseline ${a}, full system ${b}`}><line x1="50" y1="42" x2="230" y2="16" stroke="var(--accent)" strokeWidth="1.5"/><circle cx="50" cy="42" r="3" fill="var(--text)"/><circle cx="230" cy="16" r="3" fill="var(--accent)"/><text x="38" y="34" textAnchor="end">{a}</text><text x="240" y="20">{b}</text><text x="50" y="61" textAnchor="middle">Baseline</text><text x="230" y="61" textAnchor="middle">Full system</text></svg></div>)}<table className="results-table"><thead><tr><th>RESULT</th><th>BASELINE</th><th>FULL SYSTEM</th></tr></thead><tbody><tr><td>Pass rate</td><td>0%</td><td>100%</td></tr><tr><td>Relations</td><td>42%</td><td>100%</td></tr><tr><td>Collisions</td><td>57</td><td>0</td></tr><tr><td>Fault + loop</td><td>—</td><td>10/10 repaired</td></tr></tbody></table></>}
+      {tab==='Developer' && <><div className="section-top"><div><h3>Raw run data</h3><p>Mock JSON · metres and degrees</p></div></div><pre className="json">{JSON.stringify(sampleData,null,2)}</pre></>}
+      </>}
+    </div>
+  </aside>
+}
